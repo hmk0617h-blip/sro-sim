@@ -191,7 +191,7 @@ export function bringBack(g, can, dev, nodes, used){
 export function autoLoops(g, can, dev, type, style, W){ // W: 전열선을 길이가 다른 롤 두 개로 나눌 때의 몫
   const z = zone(g, can, dev); if (z.size < 2) return { err:type === 'elec' ? '온도조절기 앞에 빈 홈이 없어요. 빈 쪽 벽으로 옮겨 주세요.' : '분배기 앞에 빈 홈이 없어요. 빈 쪽 벽으로 옮겨 주세요.' };
   if (dev.term) return termLoops(g, can, dev, style);
-  const cap = type === 'water' ? Math.min(LIMIT.m, 100) : 124, AR = type === 'water' ? LIMIT.area : 20; dev = { ...dev, t:type }; let best = null;
+  const cap = type === 'water' ? Math.min(LIMIT.m, 100) : 124, AR = dev.fix ? 1e9 : type === 'water' ? LIMIT.area : 20; dev = { ...dev, t:type }; let best = null;
   for (let py = 0; py < 2; py++) for (let px = 0; px < 2; px++) {
     const B = new Set(); const bi = i => (i-px)/2;
     for (let j = py-2; j < g.ny; j += 2) for (let i = px-2; i < g.nx; i += 2) if ([[0,0],[1,0],[0,1],[1,1]].every(([a, b]) => can.has(key(i+a, j+b)))) B.add(key(bi(i), (j-py)/2));
@@ -201,7 +201,7 @@ export function autoLoops(g, can, dev, type, style, W){ // W: 전열선을 길�
     const roots = [...B].filter(k => { const [u, v] = k.split(',').map(Number); return wc.every(([a, b]) => z.has(cellK(u, v, a, b))); });
     if (!roots.length) continue;
     const comp = flood(roots[0], B), size = comp.size; if (best && size <= best.size) continue;
-    for (let N = W ? W.length : Math.max(1, Math.ceil(size*4*P/1000/cap - .08), Math.ceil(size*4*P*P/1e6/AR - .03)), end = W ? N : N+3; N <= end; N++) {
+    for (let N = W ? W.length : dev.fix || Math.max(1, Math.ceil(size*4*P/1000/cap - .08), Math.ceil(size*4*P*P/1e6/AR - .03)), end = W || dev.fix ? N : N+3; N <= end; N++) {
       const parts = split(comp, roots.filter(r => comp.has(r)), N, wall, W); if (!parts) continue;
       const loops = parts.map(p => { const n = trace(p, wall, style, wc, cellK); return type === 'elec' ? fitRoll(g, dev, n) : n; });
       const len = loops.map(n => pipeLen(g, dev, n, true));
@@ -260,13 +260,13 @@ function termLoops(g, can, dev, style){
   const pos = k => k.split(',').map(Number), cu = (T[0]+T[2]/2-px)/2-.5-nx, cv = (T[1]+T[3]/2-py)/2-.5-nz, ang = k => { const [u, v] = pos(k), x = u-cu, y = v-cv; return Math.atan2(-x*nz+y*nx, x*nx+y*nz); };
   const sweep = [...all].sort((a, b) => ang(a)-ang(b)), side = [...all].sort((a, b) => { const [p, q] = pos(a), [r, s] = pos(b); return (-p*nz+q*nx)-(-r*nz+s*nx); });
   const near = R => { const who = new Map(R.map((r, n) => [r, n])), q = [...R]; for (let h = 0; h < q.length; h++) { const [u, v] = pos(q[h]); for (const [a, b] of DIR) { const k = key(u+a, v+b); if (all.has(k) && !who.has(k)) { who.set(k, who.get(q[h])); q.push(k); } } } return who; };
-  const cap = Math.min(LIMIT.m, 100), t0 = Date.now();
-  for (let N = Math.max(1, Math.ceil(all.size*4*P/1000/cap - .08), Math.ceil(all.size*4*P*P/1e6/LIMIT.area - .03)); N <= roots.length; N++) {
+  const cap = dev.fix ? 1e9 : Math.min(LIMIT.m, 100), area = dev.fix ? 1e9 : LIMIT.area+.3, t0 = Date.now();
+  for (let N = dev.fix || Math.max(1, Math.ceil(all.size*4*P/1000/cap - .08), Math.ceil(all.size*4*P*P/1e6/LIMIT.area - .03)); N <= (dev.fix ? Math.min(dev.fix, roots.length) : roots.length); N++) {
     const pick = []; (function go(s, a){ if (a.length === N) return pick.push(a); for (let i = s; i < roots.length; i++) go(i+1, [...a, roots[i]]); })(0, []);
     pick.sort((a, b) => { const c = v => Math.abs(v.reduce((s, r) => s+r.n-2, 0)); return c(a)-c(b); }); let best = null, bs = 1e9;
     for (const R of pick.slice(0, 5)) { if (best && Date.now()-t0 > 350) break; const K = R.map(r => r.k); for (const o of N === 1 ? [null] : [sweep, side, null]) {
       const who = o ? new Map(o.map((k, i) => [k, Math.min(N-1, Math.floor(i*N/o.length))])) : near(K); K.forEach((k, n) => who.set(k, n));
-      const own = settle(K, all, who); if (own.reduce((s, A) => s+A.size, 0) !== all.size || own.some(A => A.size*4*P*P/1e6 > LIMIT.area+.3)) continue;
+      const own = settle(K, all, who); if (own.reduce((s, A) => s+A.size, 0) !== all.size || own.some(A => A.size*4*P*P/1e6 > area)) continue;
       let cut = 0; own.forEach(A => A.forEach(k => { const [u, v] = pos(k); for (const [a, b] of DIR) { const q = key(u+a, v+b); if (all.has(q) && !A.has(q)) cut++; } }));
       const z = own.map(A => A.size), sc = (Math.max(...z)-Math.min(...z))*3+cut*.5; if (sc >= bs) continue;
       const loops = own.map((set, n) => trace({ root:K[n], set }, style === 'zigzag' ? wall : R[n].d, style, wcs[R[n].d], cellK)), len = loops.map(n => pipeLen(g, dev, n, true));
@@ -309,26 +309,29 @@ export const breaks = l => (l.cuts || []).map(c => Array.isArray(c) ? [c[0], Mat
 export const real = l => { const h = breaks(l).filter(b => b[2]); return h.length ? l.nodes.filter((_, i) => !h.some(([a, b]) => i >= a && i <= b)) : l.nodes; };
 export const coldOf = (cells, pipe) => [...cells].filter(k => { const [i, j] = k.split(',').map(Number); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (pipe.has(key(i+a, j+b))) return false; return true; });
 // 제안한 줄을 다시 훑는다: 끝자리, 겹침, 건너뜀, 길이와 넓이 한도, 롤에서 남는 길이, 식는 칸
-export function checkWire(g, can, dev, type, loops, warm = []){ const d = { ...dev, t:type }, z = zone(g, can, dev), on = new Set(); let hard = 0, roll = 0;
+export function checkWire(g, can, dev, type, loops, warm = []){ const d = { ...dev, t:type }, z = zone(g, can, dev), on = new Set(); let hard = 0, roll = 0, over = 0;
   const len = loops.map(n => { if (!z.has(key(...n[0])) || !z.has(key(...n.at(-1)))) hard++; n.forEach((c, k) => { const q = key(...c); if (!can.has(q) || on.has(q) || k && Math.abs(c[0]-n[k-1][0])+Math.abs(c[1]-n[k-1][1]) !== 1) hard++; on.add(q); });
-    const L = pipeLen(g, d, n, true); if (type === 'water') { if (L > LIMIT.m || n.length*P*P/1e6 > LIMIT.area+.3) hard++; } else { const r = rollFor('elec', L); if (!r) hard++; else if (r-L > 3) roll++; } return L; });
-  warm.forEach(k => on.add(k)); const cold = coldOf(can, on).length; return { len, hard, roll, cold, bad:hard+roll+cold }; }
+    const L = pipeLen(g, d, n, true); if (type === 'water') { if (L > LIMIT.m || n.length*P*P/1e6 > LIMIT.area+.3) dev.fix ? over++ : hard++; } else { const r = rollFor('elec', L); if (!r) hard++; else if (r-L > 3) roll++; } return L; });
+  warm.forEach(k => on.add(k)); const cold = coldOf(can, on).length; return { len, hard, roll, cold, over, bad:hard+roll+cold }; }
 // 남은 칸으로 줄을 한 칸씩 볼록하게 밀어 식는 칸을 없애고, 전열선은 롤 길이에 맞춘다
 function grow(g, can, dev, type, loops, warm){ const d = { ...dev, t:type }, used = new Set([...loops.flat().map(c => key(...c)), ...warm]); loops = loops.map(n => n.slice());
-  const room = n => { const L = pipeLen(g, d, n, true)+2*P/1000; return type === 'water' ? L <= LIMIT.m && (n.length+2)*P*P/1e6 <= LIMIT.area+.3 : L <= 120; };
+  const room = n => { const L = pipeLen(g, d, n, true)+2*P/1000; return type === 'water' ? dev.fix || L <= LIMIT.m && (n.length+2)*P*P/1e6 <= LIMIT.area+.3 : L <= 120; };
   const push = (n, want) => { for (let k = 0; k+1 < n.length; k++) { const a = n[k], b = n[k+1], dx = b[0]-a[0], dy = b[1]-a[1]; for (const s of [1, -1]) { const c = [a[0]-dy*s, a[1]+dx*s], e = [b[0]-dy*s, b[1]+dx*s], kc = key(...c), ke = key(...e); if (!can.has(kc) || !can.has(ke) || used.has(kc) || used.has(ke) || !want(c, e)) continue; n.splice(k+1, 0, c, e); used.add(kc); used.add(ke); return true; } } return false; };
   for (let t = 0; t < 400; t++) { const cold = coldOf(can, used).map(k => k.split(',').map(Number)); if (!cold.length) break; const near = c => Math.min(...cold.map(q => Math.max(Math.abs(q[0]-c[0]), Math.abs(q[1]-c[1])))); let done = false;
     for (const lim of [1, 3]) { for (const n of loops) if (room(n) && push(n, (c, e) => Math.min(near(c), near(e)) <= lim)) { done = true; break; } if (done) break; } if (!done) break; }
   if (type === 'elec') for (const n of loops) for (let t = 0; t < 400; t++) { const L = pipeLen(g, d, n, true), r = rollFor('elec', L); if (!r || r-L <= 3) break; if (!push(n, () => true)) break; }
   return loops; }
 export function bestWire(g, can, dev, type, style, warm = []){ // 고른 모양부터 보고, 실수가 남으면 다른 모양까지 본다
-  const full = can.size*P/1000*.95, mix = [null]; let best = null, err = '';
+  const full = can.size*P/1000*.95, mix = [null]; let best = null, err = ''; const fits = W => !W || !dev.fix || W.length === dev.fix;
   if (type === 'elec' && full < 235) { const R = ROLLS.elec, two = []; R.forEach((a, i) => R.slice(0, i+1).forEach(b => { const d = full-a-b; if (d > -3 && d < 14) two.push([Math.abs(d)+(b === a ? 0 : 1), a, b]); })); two.sort((p, q) => p[0]-q[0]).slice(0, 3).forEach(([, a, b]) => mix.push([a/(a+b), b/(a+b)], ...(a === b ? [] : [[b/(a+b), a/(a+b)]]))); }
   for (const st of style === 'zigzag' ? ['zigzag','spiral'] : ['spiral','zigzag']) {
-    for (const W of mix) { const r = autoLoops(g, can, dev, type, st, W || undefined); if (r.err) { err ||= r.err; continue; }
-      for (const loops of [r.loops, grow(g, can, dev, type, r.loops, warm)]) { const c = checkWire(g, can, dev, type, loops, warm), sum = c.len.reduce((a, b) => a+b, 0), s = c.hard*1e4+c.roll*300+c.cold*100+loops.length*20+(type === 'elec' ? Math.abs(full-sum)*8 : sum*.01); if (!best || s < best.s-1e-6) best = { ...c, s, loops, style:st }; } }
+    for (const W of mix.filter(fits)) { const r = autoLoops(g, can, dev, type, st, W || undefined); if (r.err) { err ||= r.err; continue; }
+      for (const loops of [r.loops, grow(g, can, dev, type, r.loops, warm)]) { const c = checkWire(g, can, dev, type, loops, warm), sum = c.len.reduce((a, b) => a+b, 0), s = c.hard*1e4+c.roll*300+c.cold*100+loops.length*20+(type === 'elec' ? Math.abs(full-sum)*8 : sum*.01)+(dev.fix ? (Math.max(...c.len)-Math.min(...c.len))*2 : 0); if (!best || s < best.s-1e-6) best = { ...c, s, loops, style:st }; } }
     if (best && best.style === st && !best.bad) break; }
-  return best || { err }; }
+  if (!best) return { err }; const at = best.loops.map((n, i) => [sidePos(g, { ...dev, t:type }, n), i]).sort((a, b) => a[0]-b[0]).map(q => q[1]);
+  return { ...best, loops:at.map(i => best.loops[i]), len:at.map(i => best.len[i]) }; }
+// 기기를 마주 보고 섰을 때 왼쪽 끝부터 1라인이 되게 하는 자리값
+export function sidePos(g, dev, n){ const ex = dev.t === 'water' && dev.term ? exits(dev.term, dev) : [], v = [n[0], n.at(-1)].map(c => { const e = ex.find(q => q.i === c[0] && q.j === c[1]); return e ? (4.5-e.lane)*10 : (g.cx(c[0])-dev.x)*dev.nz-(g.cy(c[1])-dev.z)*dev.nx; }); return (v[0]+v[1])/2; }
 export function rollFor(type, len){ return ROLLS[type].find(r => r >= len) || null; }
 // 배관에서 멀어질수록 식는 이해용 온기 그림
 export function heatStep(g, T, src, low, dt){
