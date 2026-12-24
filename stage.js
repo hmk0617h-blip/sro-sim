@@ -269,7 +269,7 @@ export function createStage(canvas, onFrame){
         const v = new THREE.Mesh(new THREE.CylinderGeometry(.014, .014, .05, 10), mat.brass); v.position.set(pt[0], h, pt[1]); L.dev.add(v); });
       const d = st.dev[t]; if (d) { const o = device(t, t === 'elec' ? ends.length : Math.max(4, ends.length), true, view !== 'site'); o.position.set(M(d.x), 0, M(d.z)); o.rotation.y = Math.atan2(d.nx, d.nz); L.dev.add(o); } }
     const bo = st.dev.boiler; if (bo) { const o = device('boiler', 1, true, view !== 'site'); o.position.set(M(bo.x), 0, M(bo.z)); o.rotation.y = Math.atan2(bo.nx, bo.nz); L.dev.add(o); if (st.dev.water) boilerPipes(st.dev.water, bo, Math.max(4, riser.reduce((k, q) => k+(q[0].t === 'water' ? 1+!!q[0].closed : 0), 0))); }
-    if (opt.badge && view !== 'site') for (const o of L.dev.children) if (o.isGroup) o.children.filter(q => q.isSprite).forEach(q => { q.visible = false; }); // 라인 번호를 가리지 않게
+    if (view !== 'site') for (const o of L.dev.children) if (o.isGroup) o.children.filter(q => q.isSprite).forEach(q => { q.visible = o.userData.t === opt.name; }); // 이름표가 겹치지 않게 고른 기기만
     for (const q of riser) { if (opt.solo != null && q[1] !== opt.solo) continue; if (q[0].t === 'water' && opt.flow) { flowLine(q, opt); continue; } const c = arcs(q[3]), gp = gapsOf(q[0], q[3], c, fat ? .05 : .03); if (!gp.length) { gs.push(tube(q[3], q[5], q[2])); continue; } pieces(q[3], c, gp).forEach(p => gs.push(tube(p, q[5], q[2]))); }
     if (opt.flow) flow(front);
     if (gs.length) { const o = new THREE.Mesh(mergeGeometries(gs), fat && !opt.thin ? mat.fat : mat.pipe); o.castShadow = !fat; o.frustumCulled = false; L.pipe.add(o); }
@@ -306,7 +306,7 @@ export function createStage(canvas, onFrame){
     const last = v.length ? p[v.at(-1)] : [b.x, b.z], k = Math.sign((last[0]-d.x)*d.nz-(last[1]-d.z)*d.nx) || 1; xs.forEach((x, i) => { const y = .05+i*.03, z = .02+i*.022, c = v.map(j => { const a = nrm((j-1+N)%N), e = nrm(j); return [M(p[j][0])+(a[0]+e[0])*z, y, M(p[j][1])+(a[1]+e[1])*z]; }), Y = i ? .42 : .62, o = k*(w/2+(i ? .04 : .08)); put([at(b, x, BY-.025, .045), at(b, x, y, z), ...c, at(d, o, y, z), at(d, o, Y, .05), at(d, k*w/2, Y, .05)]); }); }
   let faceMat = null;
   function device(t, n, live, dn){ // dn: 벽을 낮춰 보여 줄 때 // 분배기 / 온도조절기 (벽에서 방 안쪽이 +z)
-    const g = new THREE.Group(), add = (ge, m, x, y, z) => { const o = new THREE.Mesh(ge, m); o.position.set(x, y, z); o.castShadow = true; g.add(o); return o; };
+    const g = new THREE.Group(), add = (ge, m, x, y, z) => { const o = new THREE.Mesh(ge, m); o.position.set(x, y, z); o.castShadow = true; g.add(o); return o; }; g.userData.t = t;
     if (t === 'boiler') { boiler(g, add, live !== undefined, dn); return g; }
     if (t === 'water') { const w = n*.05+.1, turnZ = (o, a = Math.PI/2) => { o.rotation.z = a; return o; }; // 크롬 몸통 두 개, 황동 밸브와 나비 손잡이, 크림색 받침(실제 시공 사진)
       for (const y of [.42, .62]) { turnZ(add(new THREE.CylinderGeometry(.0185, .0185, w, 28), mat.chrome, 0, y, .055)); for (const s of [-1, 1]) { turnZ(add(new THREE.CylinderGeometry(.0225, .0225, .014, 6), mat.chrome, s*w/2, y, .055)); turnZ(add(new THREE.CylinderGeometry(.0195, .0195, .012, 20), mat.chrome, s*(w/2-.014), y, .055)); } }
