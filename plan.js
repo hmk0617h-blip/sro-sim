@@ -289,6 +289,6 @@ export function sketch(cad, size = 1500){ const keep = cad.segs.filter(s => !/�
 
 // "거실 450x600, 작은방 가로 300 세로 330" 처럼 적은 크기를 읽는다. 단위가 없으면 수의 크기로 센치, 미터, 밀리를 가린다
 export function readSizes(text){ const U = { mm:1, '밀리':1, cm:10, '센':10, '㎝':10, m:1000, '미':1000 }, u = v => v && U[v.toLowerCase()], out = [];
-  const t = text.replace(/(^|[^\d.])(\d{1,2}),(\d{3})(?!\d)/g, '$1$2$3'), re = /([^\d,;\n]*?)\s*(\d+(?:\.\d+)?)\s*(mm|cm|㎝|m|밀리|센|미)?(?:치|티미터|티|터|미터)?\s*(?:x|×|\*|곱하기|에|,|세로|\s)+\s*(\d+(?:\.\d+)?)\s*(mm|cm|㎝|m|밀리|센|미)?(?:치|티미터|티|터|미터)?/gi;
+  const t = text.replace(/(^|[^\d.])(\d{1,2}),(\d{3})(?!\d)/g, '$1$2$3').replace(/(\d+)\s*(?:미터|m)\s*(\d{2})(?![\d.])\s*(?:센치|센티|cm)?(?!\s*(?:m|미|밀))/gi, (a, m, c) => `${+m*100+ +c}cm`), re = /([^\d,;\n]*?)\s*(\d+(?:\.\d+)?)\s*(mm|cm|㎝|m|밀리|센|미)?(?:치|티미터|티|터|미터)?\s*(?:x|×|\*|곱하기|에|,|세로|\s)+\s*(\d+(?:\.\d+)?)\s*(mm|cm|㎝|m|밀리|센|미)?(?:치|티미터|티|터|미터)?/gi;
   for (const m of t.matchAll(re)) { const a = +m[2], b = +m[4], ua = u(m[3]) || u(m[5]), ub = u(m[5]) || u(m[3]); let k = ua || (Math.max(a, b) >= 1000 ? (Math.min(a, b) < 900 ? 10 : 1) : Math.max(a, b) >= 30 ? 10 : 1000), w = a*k, h = b*(ub || k); out.push({ name:m[1].replace(/가로|크기/g, '').trim().replace(/(은|는)$/, ''), w:Math.round(w), h:Math.round(h), ok:w >= 900 && h >= 900 && w <= 30000 && h <= 30000 }); }
   return out; }
