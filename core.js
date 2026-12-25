@@ -5,7 +5,7 @@ export const TERM = [4,2,'터미널 60×30','t'], TERMUP = [2,2,'터미널 30×3
 export const UP = [[2,2,'온장 30×30'],[2,1,'반 30×15'],[1,1,'반의 반 15×15']];
 export const ROLLS = { water:[60,80,100], elec:[10,20,40,60,70,80,100,120] };
 export const WATT = 25; // 전열선 1m 발열량(홈페이지 표: 1평 20m 500W)
-export const LIMIT = { m:90, area:13 };
+export const LIMIT = { m:100, area:15.2 };
 export const ZONE = 8;
 export const key = (i, j) => i + ',' + j;
 export const DIR = [[1,0],[0,1],[-1,0],[0,-1]];
