@@ -210,24 +210,37 @@ export function createStage(canvas, onFrame){
   }
   function boxAll(){ const q = names.flatMap(r => r.poly), xs = q.map(p => M(p[0])), zs = q.map(p => M(p[1])), q3 = house.visible && house.children.length ? new THREE.Box3().setFromObject(house) : null; if (q3 && !q3.isEmpty()) { xs.push(q3.min.x, q3.max.x); zs.push(q3.min.z, q3.max.z); } const b = { x0:Math.min(...xs)-.3, x1:Math.max(...xs)+.3, z0:Math.min(...zs)-.3, z1:Math.max(...zs)+.3 }; b.cx = (b.x0+b.x1)/2; b.cz = (b.z0+b.z1)/2; b.s = Math.max(b.x1-b.x0, b.z1-b.z0); return b; }
   const seen = () => pose === 'all' && names.length ? boxAll() : room.box;
-  function tagAll(){ wipe(tags); if (pose !== 'all') return; const h = Math.min(1.1, Math.max(.3, seen().s*.024)); for (const n of names) { const s = label(n.name, { bg:n.id === room.id ? '#d6336c' : '#17181a', h }); s.position.set(M(n.at[0]), .9, M(n.at[1])); tags.add(s); } }
+  let picks = new Set(), laid = new Set(); mat.pick = new THREE.MeshBasicMaterial({ color:'#ff5f8f', transparent:true, opacity:.42, depthWrite:false, toneMapped:false, side:THREE.DoubleSide });
+  function tagAll(){ wipe(tags); if (pose !== 'all') return; for (const n of names) if (picks.has(n.id) && !laid.has(n.id)) { const o = flat(n.poly, .03, mat.pick); o.receiveShadow = false; o.renderOrder = 4; tags.add(o); } const h = Math.min(1.1, Math.max(.3, seen().s*.024))*(cam.aspect < 1 ? 1.7 : 1); for (const n of names) { const s = label(n.skip ? n.name+' 뺌' : picks.has(n.id) ? '✓ '+n.name : n.name, { bg:n.skip ? '#8a8d92' : picks.has(n.id) ? '#d6336c' : '#17181a', h }); s.position.set(M(n.at[0]), .9, M(n.at[1])); tags.add(s); } }
   function sunRoom(){ const b = seen(); sun.position.set(b.cx+4, 9, b.cz-6); sun.target.position.set(b.cx, 0, b.cz); const q = b.s*.75+1; Object.assign(sun.shadow.camera, { left:-q, right:q, top:q, bottom:-q, near:Math.min(1, 6-q), far:Math.max(24, 16+q) }); sun.shadow.camera.updateProjectionMatrix(); }
   const shapeOf = p => { const s = new THREE.Shape(); p.forEach((q, i) => i ? s.lineTo(M(q[0]), -M(q[1])) : s.moveTo(M(q[0]), -M(q[1]))); return s; };
   function flat(p, y, m, rep){ const g = new THREE.ShapeGeometry(shapeOf(p)); g.rotateX(-Math.PI/2); if (rep) { const u = g.attributes.uv, q = g.attributes.position; for (let i = 0; i < u.count; i++) u.setXY(i, q.getX(i)/rep, q.getZ(i)/rep); } const o = new THREE.Mesh(g, m); o.position.y = y; o.receiveShadow = true; return o; }
+
+  // ── 다른 방에 깔아 둔 것: 지금 방과 똑같이 한 번 그려 두고, 바뀐 방만 다시 그린다 ──
+  const mates = new THREE.Group(), kept = new Map(), PART = ['ins','gap','low','bond','pipe','up','fin','dev','flow','hint','num']; world.add(mates); let cheap = false;
+  const boxOf = p => { const xs = p.map(q => M(q[0])), zs = p.map(q => M(q[1])), b = { x0:Math.min(...xs), x1:Math.max(...xs), z0:Math.min(...zs), z1:Math.max(...zs) }; b.cx = (b.x0+b.x1)/2; b.cz = (b.z0+b.z1)/2; b.s = Math.max(b.x1-b.x0, b.z1-b.z0); return b; };
+  const phased = (m, ph) => { const c = m.clone(); c.onBeforeCompile = s => { m.onBeforeCompile(s); s.uniforms.uPhase = ph; }; c.customProgramCacheKey = m.customProgramCacheKey; return c; };
+  function drawMate(n){ const was = { room, grid, st, sheet, fat, lines, joint, low:mat.low, up:mat.up }, mine = {}, g = new THREE.Group(), own = {}; for (const k of PART) { mine[k] = L[k]; g.add(own[k] = L[k] = new THREE.Group()); }
+    try { room = { id:n.id, poly:n.poly, box:boxOf(n.poly) }; grid = n.grid; sheet = n.sheet; fat = false; cheap = true; const ph = { value:new THREE.Vector2(M(grid.ox)/C, M(grid.oy)/C) }; mat.low = phased(was.low, ph); mat.up = phased(was.up, ph); draw(n.L, { real:true, only:true }); own.mats = [mat.low, mat.up]; }
+    finally { ({ room, grid, st, sheet, fat, lines, joint } = was); mat.low = was.low; mat.up = was.up; Object.assign(L, mine); cheap = false; }
+    for (const k of ['ins','low','bond','pipe','up','dev']) own[k].traverse(o => { if (k !== 'dev') o.castShadow = false; if (o.isMesh || o.isLine) o.frustumCulled = true; }); own.dev.traverse(o => { if (o.isSprite) o.visible = false; }); own.lid = n.L.up.length > 0; return { g, own }; }
+  function setMates(list){ const want = new Set(); for (const n of list) { if (n.id === room.id || !n.L) continue; want.add(n.id); const k = JSON.stringify([n.poly, n.sheet, n.L], (q, v) => q[0] === '_' ? undefined : v), h = kept.get(n.id); if (h?.k === k) continue; if (h) dropMate(n.id); const o = drawMate(n); mates.add(o.g); kept.set(n.id, { k, ...o }); } for (const id of [...kept.keys()]) if (!want.has(id)) dropMate(id); }
+  function dropMate(id){ const h = kept.get(id); wipe(h.g); mates.remove(h.g); h.own.mats.forEach(m => m.dispose()); kept.delete(id); }
+  function showMates(){ for (const { own:o } of kept.values()) { for (const k of ['ins','low','up','bond']) o[k].visible = L[k].visible; o.pipe.visible = L.pipe.visible && !(o.lid && o.up.visible); } }
 
   function setRoom(r, g, sh, list = []){
     room = r; grid = g; names = list; const hs = r.src === 'house'; house.visible = hs; own.visible = top.visible = !hs; if (patch) { wipe(patch); world.remove(patch); patch = null; } if (hs) { wipe(own); wipe(top); shellNow = null; } else if (sh) { const k = JSON.stringify(sh); if (k !== shellNow) { buildShell(sh); shellNow = k; } patch = patches(); patch.scale.y = own.scale.y; world.add(patch); } else buildOwn(); lowTop();
     wipe(L.base); L.base.add(flat(r.poly, 0, mat.conc, 2));
     const e = new THREE.BufferGeometry().setFromPoints([...r.poly, r.poly[0]].map(p => new THREE.Vector3(M(p[0]), .004, M(p[1])))); L.base.add(new THREE.Line(e, new THREE.LineBasicMaterial({ color:'#ff5d86' })));
-    const xs = r.poly.map(p => M(p[0])), zs = r.poly.map(p => M(p[1])), b = r.box = { x0:Math.min(...xs), x1:Math.max(...xs), z0:Math.min(...zs), z1:Math.max(...zs) }; b.cx = (b.x0+b.x1)/2; b.cz = (b.z0+b.z1)/2; b.s = Math.max(b.x1-b.x0, b.z1-b.z0);
+    r.box = boxOf(r.poly); setMates(list);
     sunRoom(); phase.value.set(M(g.ox)/C, M(g.oy)/C);
-    heatTex = null; run = 0; wake(4);
+    heatTex = null; run = 0; if (pose === 'all') tagAll(); wake(4);
   }
 
   // ── 깔린 것 그리기 ──
   const mx = new THREE.Matrix4(), rq = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), v3 = new THREE.Vector3(), col = new THREE.Color();
   function cellsMesh(list, kind, m, full){
-    const n = list.reduce((s, p) => s+p[2]*p[3], 0), o = new THREE.InstancedMesh(geo[kind === 'low' && n > 700 ? 'lowS' : kind], m, n); let k = 0;
+    const n = list.reduce((s, p) => s+p[2]*p[3], 0), o = new THREE.InstancedMesh(geo[kind === 'low' && (cheap || n > 700) ? 'lowS' : kind], m, n); let k = 0;
     for (const p of list) { const b = .84+.16*rnd(p[0], p[1]); col.setScalar(b);
       for (let j = p[1]; j < p[1]+p[3]; j++) for (let i = p[0]; i < p[0]+p[2]; i++) { mx.makeTranslation(M(grid.cx(i)), Y0, M(grid.cy(j))); o.setMatrixAt(k, mx); o.setColorAt(k++, col); } }
     o.castShadow = o.receiveShadow = true; o.frustumCulled = false; return o;
@@ -266,7 +279,7 @@ export function createStage(canvas, onFrame){
     if (sp.length) { const o = new THREE.Mesh(mergeGeometries(sp), mat.spot); o.position.y = .0034; L.gap.add(o); }
     drawPipes(opt);
     if (state.fin) { const f = flat(room.poly, TOP+.003, mat.wood, 1.4); L.fin.add(f); }
-    const bare = !state.fin || opt.spread; for (const n of ['low','up','pipe','bond','num']) L[n].visible = n === 'num' ? !opt.sheet : bare && !opt.sheet && !(opt.wide && n === 'up') && !(opt.only && (n === 'low' || n === 'bond')); L.ins.visible = !opt.only;
+    const bare = !state.fin || opt.spread; for (const n of ['low','up','pipe','bond','num']) L[n].visible = n === 'num' ? !opt.sheet : bare && !opt.sheet && !(opt.wide && n === 'up') && !(opt.only && (n === 'low' || n === 'bond')); L.ins.visible = !opt.only; if (!cheap) showMates();
     drawHints(opt); wake(3);
   }
   let sheet = { w:1, dir:0 }; const lo = () => sheet.dir ? room.box.z0 : room.box.x0, hi = () => sheet.dir ? room.box.z1 : room.box.x1, edgeAt = n => lo()+n*sheet.w;
@@ -521,7 +534,7 @@ export function createStage(canvas, onFrame){
     if (dirty > 0) { dirty--; renderer.render(scene, cam); } }
   renderer.setAnimationLoop(tick);
 
-  return { loadHouse, setRoom, draw:(s, o = {}) => { opts = o; draw(s, o); }, ghost, select, twist, floorAt, wallAt, look, hand, turn, spin, round, stopLap, get lapping(){ return !!lap; }, faceDev, walk, walkTo, flow, marks, focus, leaking:n => leakT.has(n), joints:() => joint, heat, inspect, product, shoot, wake,
-    spread:v => { spreadTo = v ? 1 : 0; wake(); }, bg:c => { scene.background = new THREE.Color(c); wake(); }, get view(){ return view; }, setSheet:(w, dir) => { sheet = { w:w/1000, dir }; }, stripAt:p => Math.floor((M(sheet.dir ? p.z : p.x)-lo())/sheet.w), strips:() => Math.ceil((hi()-lo())/sheet.w-.001), stripPoly, info:() => renderer.info.render, skip:n => { while (n-- > 0) tick(last+50); last = performance.now(); },
+  return { tris:() => Object.fromEntries(Object.keys(geo).map(k => [k, (geo[k].index || geo[k].attributes.position).count/3])), loadHouse, setRoom, draw:(s, o = {}) => { opts = o; draw(s, o); }, ghost, select, twist, floorAt, wallAt, look, hand, turn, spin, round, stopLap, get lapping(){ return !!lap; }, faceDev, walk, walkTo, flow, marks, focus, leaking:n => leakT.has(n), joints:() => joint, heat, inspect, product, shoot, wake,
+    mates:() => kept.size, setPicks:(a, b) => { picks = new Set(a); laid = new Set(b); tagAll(); wake(); }, spread:v => { spreadTo = v ? 1 : 0; wake(); }, bg:c => { scene.background = new THREE.Color(c); wake(); }, get view(){ return view; }, setSheet:(w, dir) => { sheet = { w:w/1000, dir }; }, stripAt:p => Math.floor((M(sheet.dir ? p.z : p.x)-lo())/sheet.w), strips:() => Math.ceil((hi()-lo())/sheet.w-.001), stripPoly, info:() => renderer.info.render, skip:n => { while (n-- > 0) tick(last+50); last = performance.now(); },
     screen:(x, z) => { v3.set(M(x), TOP, M(z)).project(cam); const b = canvas.getBoundingClientRect(); return [(v3.x+1)/2*b.width+b.left, (1-v3.y)/2*b.height+b.top]; } };
 }
