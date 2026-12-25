@@ -81,29 +81,33 @@ function fillWith(kinds, can, used, ax, ay, rot, nx, ny, brick){
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) put([i, j, w2, h2]);
   return out;
 }
-export function autoLower(g, have){
-  const used = new Set(occ(have).keys()); let best = null, bs = 1e9;
+// 좋은 순서로 늘어놓되 똑같은 모양은 한 번만
+const ranked = A => { const K = new Set(); return A.map((q, i) => [...q, i]).sort((a, b) => a[0]-b[0] || a[2]-b[2]).map(q => q[1]).filter(o => { const k = o.map(p => p.join()).sort().join('|'); return !K.has(k) && K.add(k); }); };
+export const autoLower = (g, have) => autoLowers(g, have)[0];
+export function autoLowers(g, have){
+  const used = new Set(occ(have).keys()), A = [];
   for (const rot of [0, 1]) for (let ay = 0; ay < (rot ? 4 : 2); ay++) for (let ax = 0; ax < (rot ? 2 : 4); ax++) {
     const o = fillWith(LOW, g.mask, used, ax, ay, rot, g.nx, g.ny), s = sheets(o, 'low').n*10 + o.length;
-    if (s < bs) { bs = s; best = o; }
+    A.push([s, o]);
   }
-  return best;
+  return ranked(A);
 }
 export function seamsOf(list){ const m = occ(list), s = new Set();
   for (const [k, n] of m) { const [i, j] = k.split(',').map(Number);
     if (m.has(key(i+1, j)) && m.get(key(i+1, j)) !== n) s.add('v'+k);
     if (m.has(key(i, j+1)) && m.get(key(i, j+1)) !== n) s.add('h'+k); }
   return s; }
-export function autoUpper(g, low, have){
-  const tl = low.filter(p => p[4]), tc = new Set(occ(tl).keys()), can = new Set([...occ(low).keys()].filter(k => !tc.has(k))), used = new Set(occ(have).keys()), ls = seamsOf(low); let best = null, bs = 1e9;
+export const autoUpper = (g, low, have) => autoUppers(g, low, have)[0];
+export function autoUppers(g, low, have){
+  const tl = low.filter(p => p[4]), tc = new Set(occ(tl).keys()), can = new Set([...occ(low).keys()].filter(k => !tc.has(k))), used = new Set(occ(have).keys()), ls = seamsOf(low), A = [];
   const tu = tl.flatMap(termHalves).filter(p => !cellsOf(p).some(k => used.has(k)));
   for (let ay = 0; ay < 2; ay++) for (let ax = 0; ax < 2; ax++) {
     const o = fillWith(UP, can, used, ax, ay, 0, g.nx, g.ny); let hit = 0;
     for (const x of seamsOf([...have, ...o])) if (ls.has(x)) hit++;
     const s = hit*2 + sheets(o, 'up').n; // 이음매를 덮는 것이 먼저
-    if (s < bs) { bs = s; best = o; }
+    A.push([s, o]);
   }
-  return [...tu, ...best];
+  return ranked(A).map(o => [...tu, ...o]);
 }
 // 자른 조각은 다시 쓴다고 보고 온장 수를 센다
 export function sheets(list, kind){
@@ -321,15 +325,33 @@ function grow(g, can, dev, type, loops, warm){ const d = { ...dev, t:type }, use
     for (const lim of [1, 3]) { for (const n of loops) if (room(n) && push(n, (c, e) => Math.min(near(c), near(e)) <= lim)) { done = true; break; } if (done) break; } if (!done) break; }
   if (type === 'elec') for (const n of loops) for (let t = 0; t < 400; t++) { const L = pipeLen(g, d, n, true), r = rollFor('elec', L); if (!r || r-L <= 3) break; if (!push(n, () => true)) break; }
   return loops; }
+// 전열선이 빈 칸을 남기지 않게, 한 단계 긴 롤로 바꿔 벽 쪽부터 채워 본다
+function fillUp(g, can, dev, loops){ const d = { ...dev, t:'elec' }, len = n => pipeLen(g, d, n, true), free = can.size-loops.flat().length; if (free < 6) return [];
+  const need = loops.reduce((s, n) => s+len(n), 0)+free*P/1000, opt = loops.map(n => { const L = len(n), i = ROLLS.elec.findIndex(r => r >= L); return i < 0 ? [] : ROLLS.elec.slice(i, i+4); }); let C = [[]];
+  for (const o of opt) C = C.flatMap(c => o.map(r => [...c, r])).slice(0, 1024);
+  C = C.map(c => [Math.abs(c.reduce((a, b) => a+b, 0)-need-1.2*c.length), c]).sort((a, b) => a[0]-b[0]).slice(0, 4).map(q => q[1]);
+  const wall = ([i, j]) => DIR.filter(([a, b]) => !can.has(key(i+a, j+b))).length, out = [];
+  for (const top of C) for (let seed = 1; seed <= (can.size < 700 ? 10 : 4); seed++) { let z = seed*7919; const rnd = () => (z = z*16807%2147483647)/2147483647, L = loops.map(n => n.slice()), used = new Set(L.flat().map(c => key(...c)));
+    L.forEach((n, x) => { let m = len(n); for (let t = 0; t < 400 && m+2*P/1000 <= top[x]; t++) { let b = null;
+      for (let k = 0; k+1 < n.length; k++) { const p = n[k], q = n[k+1], dx = q[0]-p[0], dy = q[1]-p[1]; for (const s of [1, -1]) { const c = [p[0]-dy*s, p[1]+dx*s], e = [q[0]-dy*s, q[1]+dx*s], kc = key(...c), ke = key(...e); if (!can.has(kc) || !can.has(ke) || used.has(kc) || used.has(ke)) continue; const v = wall(c)+wall(e)+rnd()*1.5; if (!b || v > b[0]) b = [v, k, c, e]; } }
+      if (!b) break; n.splice(b[1]+1, 0, b[2], b[3]); used.add(key(...b[2])); used.add(key(...b[3])); m = len(n); } }); out.push(L); }
+  return out; }
 export function bestWire(g, can, dev, type, style, warm = []){ // 고른 모양부터 보고, 실수가 남으면 다른 모양까지 본다
   const full = can.size*P/1000*.95, mix = [null]; let best = null, err = ''; const fits = W => !W || !dev.fix || W.length === dev.fix;
   if (type === 'elec' && full < 235) { const R = ROLLS.elec, two = []; R.forEach((a, i) => R.slice(0, i+1).forEach(b => { const d = full-a-b; if (d > -3 && d < 14) two.push([Math.abs(d)+(b === a ? 0 : 1), a, b]); })); two.sort((p, q) => p[0]-q[0]).slice(0, 3).forEach(([, a, b]) => mix.push([a/(a+b), b/(a+b)], ...(a === b ? [] : [[b/(a+b), a/(a+b)]]))); }
   for (const st of style === 'zigzag' ? ['zigzag','spiral'] : ['spiral','zigzag']) {
     for (const W of mix.filter(fits)) { const r = autoLoops(g, can, dev, type, st, W || undefined); if (r.err) { err ||= r.err; continue; }
-      for (const loops of [r.loops, grow(g, can, dev, type, r.loops, warm)]) { const c = checkWire(g, can, dev, type, loops, warm), sum = c.len.reduce((a, b) => a+b, 0), s = c.hard*1e4+c.roll*300+c.cold*100+loops.length*20+(type === 'elec' ? Math.abs(full-sum)*8 : sum*.01)+(dev.fix ? (Math.max(...c.len)-Math.min(...c.len))*2 : 0); if (!best || s < best.s-1e-6) best = { ...c, s, loops, style:st }; } }
-    if (best && best.style === st && !best.bad) break; }
+      const gr = grow(g, can, dev, type, r.loops, warm); for (const loops of [r.loops, gr, ...(type === 'elec' ? fillUp(g, can, dev, r.loops) : [])]) { const c = checkWire(g, can, dev, type, loops, warm), sum = c.len.reduce((a, b) => a+b, 0), s = c.hard*1e4+c.roll*300+c.cold*100+loops.length*20+(type === 'elec' ? (can.size-loops.flat().length)*1.2 : sum*.01)+(dev.fix ? (Math.max(...c.len)-Math.min(...c.len))*2 : 0); if (!best || s < best.s-1e-6) best = { ...c, s, loops, style:st }; } }
+    if (best && best.style === st && !best.bad && (type !== 'elec' || dev.shape || can.size-best.loops.flat().length < 6)) break; }
   if (!best) return { err }; const at = best.loops.map((n, i) => [sidePos(g, { ...dev, t:type }, n), i]).sort((a, b) => a[0]-b[0]).map(q => q[1]);
   return { ...best, loops:at.map(i => best.loops[i]), len:at.map(i => best.len[i]) }; }
+// 차선책: 라인 수나 모양이 다른 길 가운데 실수 없는 것만 좋은 순서로
+export const rateWire = (can, type, r) => r.hard*1e4+r.roll*300+(r.over || 0)*400+r.cold*100+r.loops.length*20+(type === 'elec' ? (can.size-r.loops.flat().length)*1.2 : r.len.reduce((a, b) => a+b, 0)*.01);
+export function wireAlts(g, can, dev, type, best, warm = []){ const n = best.loops.length, K = new Set([n+best.style]), out = [];
+  for (const fix of [n, n+1, n-1, n+2]) if (fix > 0) for (const st of ['spiral','zigzag']) { if (K.has(fix+st)) continue; const r = bestWire(g, can, { ...dev, fix, shape:true }, type, st, warm); if (r.err || r.hard || r.over || r.cold > 8 || r.roll > best.roll || r.loops.length !== fix || K.has(fix+r.style)) continue; K.add(fix+r.style); out.push(r); }
+  return out.sort((a, b) => rateWire(can, type, a)-rateWire(can, type, b)); }
+// 가장 좋은 것이 맨 앞, 그 뒤로 차선책
+export function wireList(g, can, dev, type, style, warm = []){ const b = bestWire(g, can, dev, type, style, warm); if (b.err || b.hard) return [b]; const A = wireAlts(g, can, dev, type, b, warm), v = q => rateWire(can, type, q); return A[0] && v(A[0]) < v(b)-1 ? [A[0], ...[b, ...A.slice(1)].filter(q => !q.roll && !q.over && q.cold <= 8 || q !== b).sort((p, q) => v(p)-v(q))] : [b, ...A]; }
 // 기기를 마주 보고 섰을 때 왼쪽 끝부터 1라인이 되게 하는 자리값
 export function sidePos(g, dev, n){ const ex = dev.t === 'water' && dev.term ? exits(dev.term, dev) : [], v = [n[0], n.at(-1)].map(c => { const e = ex.find(q => q.i === c[0] && q.j === c[1]); return e ? (4.5-e.lane)*10 : (g.cx(c[0])-dev.x)*dev.nz-(g.cy(c[1])-dev.z)*dev.nx; }); return (v[0]+v[1])/2; }
 export function rollFor(type, len){ return ROLLS[type].find(r => r >= len) || null; }

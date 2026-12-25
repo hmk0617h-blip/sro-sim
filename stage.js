@@ -355,7 +355,7 @@ export function createStage(canvas, onFrame){
   let cur = -1; function marks(list, at = -1){ cur = at; wipe2(L.mark); (list || []).forEach(f => { const g = new THREE.Group(), a = new THREE.Sprite(mat.bang), r = new THREE.Mesh(new THREE.RingGeometry(.86, 1, 48).rotateX(-Math.PI/2), new THREE.MeshBasicMaterial({ color:'#ff3b30', transparent:true, depthTest:false, toneMapped:false })); a.renderOrder = 30; r.renderOrder = 29; g.add(a, r); g.position.set(M(f.x), TOP+.01, M(f.z)); L.mark.add(g); }); wake(3); }
   const wipe2 = g => { for (const o of [...g.children]) { g.remove(o); o.children[1].geometry.dispose(); o.children[1].material.dispose(); } }; let beat = 0;
   function pulse(dt){ beat += dt; L.mark.children.forEach((g, i) => { const [a, r] = g.children, d = cam.position.distanceTo(g.position), on = i === cur, h = Math.max(.07, Math.min(1.1, d*(on ? .085 : .055)))*(on && !calm ? 1+.1*Math.sin(beat*6) : 1), w = on && !calm ? beat*.9 % 1 : .5; a.scale.set(h, h, 1); a.position.y = h*.5+.1+d*.02; r.visible = on; r.scale.setScalar(.07+w*.2); r.material.opacity = on ? 1-w : 0; }); wake(); }
-  function focus(p){ const x = M(p.x), z = M(p.z); go = null; rest = 0; auto = false;
+  function focus(p){ const x = M(p.x), z = M(p.z); stopLap(); go = null; rest = 0; auto = false;
     if (view === 'site') { let b = null; for (const r of [1.15, .85, .55, .3]) { for (let i = 0; i < 20; i++) { const a = i/20*Math.PI*2, X = x+Math.sin(a)*r, Z = z+Math.cos(a)*r; if (!inPoly(room.poly, X*1000, Z*1000)) continue; const d = Math.hypot(X-site.x, Z-site.z); if (!b || d < b.d) b = { d, x:X, z:Z, r }; } if (b) break; } if (!b) return;
       let yaw = Math.atan2(b.x-x, b.z-z); while (yaw-site.yaw > Math.PI) yaw -= 2*Math.PI; while (yaw-site.yaw < -Math.PI) yaw += 2*Math.PI; const B = { x:b.x, z:b.z, yaw, pitch:Math.max(-1.4, -Math.atan(1.6/b.r)-.08) }; if (calm) { Object.assign(site, B); applySite(); } else step = { a:{ ...site }, b:B, t:0 }; return wake(); }
     let dx = cam.position.x-ctl.target.x, dz = cam.position.z-ctl.target.z; const l = Math.hypot(dx, dz); if (l < .05) { dx = 0; dz = 1; } else { dx /= l; dz /= l; } const k = cam.aspect < 1 ? 1.25 : 1; fly(new THREE.Vector3(x+dx*1.2*k, 1.5*k, z+dz*1.2*k), new THREE.Vector3(x+dx*.16, 0, z+dz*.16), null, .75); }
@@ -414,7 +414,7 @@ export function createStage(canvas, onFrame){
   function fly(pos, tar, done, sp = 2){ if (calm) { cam.position.copy(pos); ctl.target.copy(tar); done && done(); wake(); return; } tw = { a:cam.position.clone(), b:pos, c:ctl.target.clone(), d:tar, t:0, done, sp }; wake(); }
   function fit(){ const a = cam.aspect, v = Math.tan(cam.fov*Math.PI/360), b = room.box, w = b.x1-b.x0+.9, h = b.z1-b.z0+.9; return Math.max(w/(2*v*a), h/(2*v)); }
   let auto = false, pose = 'orbit'; ctl.addEventListener('start', () => { auto = false; }); canvas.addEventListener('wheel', () => { auto = false; }, { passive:true });
-  function look(v, now){ pose = v; auto = true; tw = go = step = null; rest = 0; const b = room.box, was = view; view = v === 'site' ? 'site' : 'orbit'; ctl.enabled = view === 'orbit'; cam.fov = view === 'site' ? 62 : 45; cam.updateProjectionMatrix(); const t = new THREE.Vector3(b.cx, 0, b.cz);
+  function look(v, now){ stopLap(); pose = v; auto = true; tw = go = step = null; rest = 0; const b = room.box, was = view; view = v === 'site' ? 'site' : 'orbit'; ctl.enabled = view === 'orbit'; cam.fov = view === 'site' ? 62 : 45; cam.updateProjectionMatrix(); const t = new THREE.Vector3(b.cx, 0, b.cz);
     house.scale.y = own.scale.y = view === 'site' ? 1 : LOWWALL;
     if (view === 'site') { if (was !== 'site' || !inPoly(room.poly, site.x*1000, site.z*1000)) startSite(); applySite(); }
     else { const d = fit(); if (was === 'site') { cam.position.set(site.x, 1.6, site.z); ctl.target.copy(t); } const q = v === 'top' ? new THREE.Vector3(b.cx, d*1.06, b.cz+.01) : new THREE.Vector3(b.cx+d*.1, d*.92, b.cz+d*.66); if (now) { tw = null; cam.position.copy(q); ctl.target.copy(t); cam.lookAt(t); cam.updateMatrixWorld(); } else fly(q, t); } wake(4); }
@@ -422,7 +422,15 @@ export function createStage(canvas, onFrame){
     let best = null; const tx = b.cx, tz = b.cz; if (d) best = [M(d.x)+d.nx*.55, M(d.z)+d.nz*.55]; else { let q = -1; for (const [i, j] of grid.cells) { const x = M(grid.cx(i)), z = M(grid.cy(j)), s = Math.hypot(x-tx, z-tz) - (i+j)*-.01; if (s > q && grid.mask.has(key(i+2, j)) + grid.mask.has(key(i-2, j)) + grid.mask.has(key(i, j+2)) + grid.mask.has(key(i, j-2)) >= 2) { q = s; best = [x, z]; } } }
     best ||= [tx, tz]; site.x = best[0]; site.z = best[1]; let vx = tx-site.x, vz = tz-site.z; if (d) { vx += d.nx*.8; vz += d.nz*.8; } site.yaw = Math.atan2(-vx, -vz); site.pitch = -.42; }
   function applySite(){ cam.position.set(site.x, 1.6, site.z); cam.rotation.set(site.pitch, site.yaw, 0, 'YXZ'); wake(); }
-  let rest = 0; function spin(a){ if (tw) { cam.position.copy(tw.b); ctl.target.copy(tw.d); tw = null; } auto = false; rest += a; if (calm) { spinBy(rest); rest = 0; } wake(); }
+  // 돌리기: 방이 시계방향으로 한 바퀴. 다시 부르거나 화면을 잡으면 멈춘다
+  let lap = null; const LAP = 9, lapAt = t => { const k = .12; return t < k ? t*t/(2*k*(1-k)) : t > 1-k ? 1-(1-t)**2/(2*k*(1-k)) : (t-k/2)/(1-k); };
+  function round(end){ if (lap) return stopLap(); if (tw) { cam.position.copy(tw.b); ctl.target.copy(tw.d); tw = null; } auto = false; rest = 0; go = step = null; lap = { t:0, a:0, s:1, k:roomy(), end }; wake(); }
+  function roomy(){ // 도는 동안 방이 화면 밖으로 안 나가려면 얼마나 물러나야 하나. 일부러 크게 보고 있으면 그대로 둔다
+    if (view !== 'orbit') return 1; const p = cam.position.clone(), q = cam.quaternion.clone(), v = new THREE.Vector3(), far = () => { cam.updateMatrixWorld(); return Math.max(...room.poly.map(c => { v.set(M(c[0]), TOP, M(c[1])).project(cam); return Math.max(Math.abs(v.x), Math.abs(v.y)); })); }; const m0 = far(); let m = m0;
+    if (m0 < 1.08) for (let i = 0; i < 24; i++) { spinBy(Math.PI/12); m = Math.max(m, far()); } cam.position.copy(p); cam.quaternion.copy(q); cam.updateMatrixWorld(); return m0 < 1.08 ? Math.min(2.4, Math.max(1, m/Math.max(.92, m0))) : 1; }
+  function stopLap(){ if (!lap) return; const f = lap.end; lap = null; f && f(); }
+  canvas.addEventListener('pointerdown', stopLap);
+  let rest = 0; function spin(a){ stopLap(); if (tw) { cam.position.copy(tw.b); ctl.target.copy(tw.d); tw = null; } auto = false; rest += a; if (calm) { spinBy(rest); rest = 0; } wake(); }
   function spinBy(a){ if (view === 'site') { site.yaw += a; return applySite(); } cam.position.sub(ctl.target).applyAxisAngle(new THREE.Vector3(0, 1, 0), a).add(ctl.target); cam.lookAt(ctl.target); wake(); }
   function turn(dx, dy){ step = null; site.yaw += dx*.004; site.pitch = Math.max(-1.45, Math.min(.7, site.pitch+dy*.004)); applySite(); }
   function faceDev(d){ if (view !== 'site' || !d) return; go = null; let q = .5; while (q < 1.5 && inPoly(room.poly, d.x+d.nx*(q+.2)*1000, d.z+d.nz*(q+.2)*1000)) q += .1; site.x = M(d.x)+d.nx*q; site.z = M(d.z)+d.nz*q; site.yaw = Math.atan2(site.x-M(d.x), site.z-M(d.z)); if (d === st.dev.boiler) { site.x += d.nz*.05; site.z -= d.nx*.05; } site.pitch = d === st.dev.boiler ? -Math.atan(.42/q) : d === st.dev.elec ? -.5 : -Math.atan(1.2/q); applySite(); }
@@ -467,9 +475,10 @@ export function createStage(canvas, onFrame){
   function size(){ const p = canvas.parentElement, w = p.clientWidth, h = p.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); cam.aspect = w/h; cam.updateProjectionMatrix(); if (room && auto && view === 'orbit' && !insp.visible) look(pose, true); wake(3); }
   const ro = new ResizeObserver(size); ro.observe(canvas.parentElement); size();
   let last = performance.now(), opts = {};
-  function tick(now){ const dt = Math.min(.05, (now-last)/1000); last = now;
+  function tick(now){ const raw = Math.min(.3, (now-last)/1000), dt = Math.min(.05, raw); last = now;
     if (tw) { tw.t = Math.min(1, tw.t+dt*tw.sp); const e = tw.sp < 1 ? tw.t*tw.t*(3-2*tw.t) : 1-(1-tw.t)**3; cam.position.lerpVectors(tw.a, tw.b, e); ctl.target.lerpVectors(tw.c, tw.d, e); if (tw.t === 1) tw = null; wake(); }
     if (tws) { tws.t = Math.min(1, tws.t+dt*2.2); const e = 1-(1-tws.t)**3; tws.G.forEach(q => { q.rotation.y = -Math.PI/2*(1-e); q.position.y = .09*Math.sin(Math.PI*tws.t); }); wake(); if (tws.t === 1) endTwist(); }
+    if (lap) { lap.t = Math.min(1, lap.t+raw/LAP); const a = 2*Math.PI*lapAt(lap.t); spinBy(a-lap.a); lap.a = a; if (lap.k > 1) { const u = Math.min(1, lap.t/.16, (1-lap.t)/.16), z = 1+(lap.k-1)*u*u*(3-2*u); cam.position.sub(ctl.target).multiplyScalar(z/lap.s).add(ctl.target); lap.s = z; } if (lap.t === 1) stopLap(); }
     if (rest) { const a = Math.abs(rest) < .004 ? rest : rest*Math.min(1, dt*9); rest -= a; spinBy(a); }
     if (go) { const dx = go[0]-site.x, dz = go[1]-site.z, l = Math.hypot(dx, dz), s = Math.min(l, dt*2.6); if (l < .02 || view !== 'site') go = null; else { site.x += dx/l*s; site.z += dz/l*s; applySite(); } }
     if (Math.abs(spread-spreadTo) > .001) { spread += (spreadTo-spread)*(calm ? 1 : Math.min(1, dt*6)); L.low.position.y = L.gap.position.y = L.bond.position.y = spread*.35; L.pipe.position.y = L.flow.position.y = L.num.position.y = spread*.85; L.up.position.y = L.heat.position.y = spread*1.5; L.fin.position.y = spread*2.1; wake(3); }
@@ -482,7 +491,7 @@ export function createStage(canvas, onFrame){
     if (dirty > 0) { dirty--; renderer.render(scene, cam); } }
   renderer.setAnimationLoop(tick);
 
-  return { loadHouse, setRoom, draw:(s, o = {}) => { opts = o; draw(s, o); }, ghost, select, twist, floorAt, wallAt, look, hand, turn, spin, faceDev, walk, walkTo, flow, marks, focus, leaking:n => leakT.has(n), heat, inspect, product, shoot, wake,
+  return { loadHouse, setRoom, draw:(s, o = {}) => { opts = o; draw(s, o); }, ghost, select, twist, floorAt, wallAt, look, hand, turn, spin, round, stopLap, get lapping(){ return !!lap; }, faceDev, walk, walkTo, flow, marks, focus, leaking:n => leakT.has(n), heat, inspect, product, shoot, wake,
     spread:v => { spreadTo = v ? 1 : 0; wake(); }, bg:c => { scene.background = new THREE.Color(c); wake(); }, get view(){ return view; }, setSheet:(w, dir) => { sheet = { w:w/1000, dir }; }, stripAt:p => Math.floor((M(sheet.dir ? p.z : p.x)-lo())/sheet.w), strips:() => Math.ceil((hi()-lo())/sheet.w-.001), stripPoly, info:() => renderer.info.render, skip:n => { while (n-- > 0) tick(last+50); last = performance.now(); },
     screen:(x, z) => { v3.set(M(x), TOP, M(z)).project(cam); const b = canvas.getBoundingClientRect(); return [(v3.x+1)/2*b.width+b.left, (1-v3.y)/2*b.height+b.top]; } };
 }
