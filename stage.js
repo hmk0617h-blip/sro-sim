@@ -247,12 +247,14 @@ export function createStage(canvas, onFrame){
   function stripPoly(n){ const k = sheet.dir, x0 = edgeAt(n)*1000, x1 = Math.min(edgeAt(n+1), hi())*1000; let out = room.poly; for (const [v, s] of [[x0, 1],[x1, -1]]) { const inp = out; out = []; inp.forEach((a, i) => { const c = inp[(i+1) % inp.length], ia = (a[k]-v)*s >= 0, ib = (c[k]-v)*s >= 0; if (ia) out.push(a); if (ia !== ib) { const t = (v-a[k])/(c[k]-a[k]); out.push([a[0]+(c[0]-a[0])*t, a[1]+(c[1]-a[1])*t]); } }); } return out; }
   function seamRuns(n){ const k = sheet.dir, v = edgeAt(n)*1000+.3, h = []; room.poly.forEach((a, i) => { const b = room.poly[(i+1) % room.poly.length]; if ((a[k] > v) !== (b[k] > v)) h.push(M(a[1-k]+(b[1-k]-a[1-k])*(v-a[k])/(b[k]-a[k]))); }); h.sort((a, b) => a-b); return h.flatMap((q, i) => i%2 ? [] : [[q, h[i+1]]]); }
   function radius(t, big){ return t === 'elec' ? (big ? .015 : fat ? .0072 : .0038) : (big ? .021 : fat ? .0125 : .0078); }
+  let joint = []; // 터미널 안쪽 관과 배관 끝 사이의 틈(m). 확인용
   function drawPipes(opt){
     wipe(L.pipe); wipe(L.dev); wipe(L.flow); const gs = [], term = terminalOf(grid, st.low, st.dev.water), lanes = new Map(term ? exits(term, st.dev.water).map(e => [key(e.i, e.j), e]) : []), total = { water:0, elec:0 }; st.loops.forEach(l => total[l.t]++);
     const seen = { water:0, elec:0 }, riser = [];
     st.loops.forEach((l, n) => { const dev = st.dev[l.t]; if (!dev) return; const big = fat && !opt.thin, r = radius(l.t, big)*(big ? 1 : opt.solo != null ? (view === 'site' ? 1.3 : l.t === 'elec' ? 4 : 2.8) : opt.only ? (view === 'site' ? 1.2 : l.t === 'elec' ? 2.4 : 1.8) : 1), y = big ? TOP-.004 : Y0+.001+r, c = opt.real ? (l.t === 'water' ? PIPE : WIRE) : loopColor(l, n);
       const E = l.t === 'water' ? [lanes.get(key(...l.nodes[0])), l.closed && lanes.get(key(...l.nodes.at(-1)))] : []; // 터미널에서 나오는 줄은 판 안쪽 칸에서 이어 온다
-      let p = path([...(E[0] ? [E[0].in] : []), ...l.nodes, ...(E[1] ? [E[1].in] : [])], y); if (E[0]) p.shift(); if (E[1]) p.pop(); l._lane = E; const N = total[l.t]*2, al = q => (M(grid.cx(q[0]))-M(dev.x))*-dev.nz+(M(grid.cy(q[1]))-M(dev.z))*dev.nx; l._ends = [al(l.nodes[0]), al(l.nodes[l.nodes.length-1])]; riser.push([l, n, c, p, y, r, dev]); });
+      let p = path([...(E[0] ? [E[0].in] : []), ...l.nodes, ...(E[1] ? [E[1].in] : [])], y); const seam = (e, c, i, k) => { const m = [(M(grid.cx(e.in[0]))+M(grid.cx(c[0])))/2, y, (M(grid.cy(e.in[1]))+M(grid.cy(c[1])))/2]; if (Math.hypot(p[k][0]-m[0], p[k][2]-m[2]) > 1e-4) p[i] = m; else p.splice(i, 1); }; if (E[0]) seam(E[0], l.nodes[0], 0, 1); if (E[1]) seam(E[1], l.nodes.at(-1), p.length-1, p.length-2); // 곧장 나가는 줄도 판 끝에서 바로 시작한다
+      l._lane = E; const N = total[l.t]*2, al = q => (M(grid.cx(q[0]))-M(dev.x))*-dev.nz+(M(grid.cy(q[1]))-M(dev.z))*dev.nx; l._ends = [al(l.nodes[0]), al(l.nodes[l.nodes.length-1])]; riser.push([l, n, c, p, y, r, dev]); });
     for (const t of ['water','elec']) { const ends = []; riser.filter(q => q[0].t === t).forEach(q => { const [e0, e1] = q[0]._lane, at = (e, k) => e ? (e.lane-4.5)*.01 : q[0]._ends[k]; ends.push([at(e0, 0), q, 0]); if (q[0].closed) ends.push([at(e1, 1), q, 1]); }); ends.sort((a, b) => a[0]-b[0]);
       if (opt.badge && t === 'water') { const at = new Map(); ends.forEach(([, q], i) => at.set(q[1], [...(at.get(q[1]) || []), ports(q[6], i, ends.length)])); at.forEach((v, n) => { if (opt.solo != null && n !== opt.solo) return; const b = label(String(n+1), { bg:loopColor(st.loops[n], n), fg:'#111', h:view === 'site' ? .05 : .13 }), m = a => v.reduce((k, p) => k+p[a], 0)/v.length; b.position.set(m(0), .79, m(1)+0); L.dev.add(b); }); }
       ends.forEach(([, q, e], i) => { if (opt.solo != null && q[1] !== opt.solo) return; const pt = ports(q[6], i, ends.length), a = [pt[0], q[4], pt[1]];
@@ -271,6 +273,7 @@ export function createStage(canvas, onFrame){
     const bo = st.dev.boiler; if (bo) { const o = device('boiler', 1, true, view !== 'site'); o.position.set(M(bo.x), 0, M(bo.z)); o.rotation.y = Math.atan2(bo.nx, bo.nz); L.dev.add(o); if (st.dev.water) boilerPipes(st.dev.water, bo, Math.max(4, riser.reduce((k, q) => k+(q[0].t === 'water' ? 1+!!q[0].closed : 0), 0))); }
     if (view !== 'site') for (const o of L.dev.children) if (o.isGroup) o.children.filter(q => q.isSprite).forEach(q => { q.visible = o.userData.t === opt.name; }); // 이름표가 겹치지 않게 고른 기기만
     for (const q of riser) { if (opt.solo != null && q[1] !== opt.solo) continue; if (q[0].t === 'water' && opt.flow) { flowLine(q, opt); continue; } const c = arcs(q[3]), gp = gapsOf(q[0], q[3], c, fat ? .05 : .03); if (!gp.length) { gs.push(tube(q[3], q[5], q[2])); continue; } pieces(q[3], c, gp).forEach(p => gs.push(tube(p, q[5], q[2]))); }
+    joint = riser.filter(q => q[0].t === 'water' && q[7]).flatMap(q => [0, 1].filter(e => q[7][e]?.w.length).map(e => { const w = q[7][e].w.at(-1), a = e ? q[3].at(-1) : q[3][0]; return Math.hypot(w[0]-a[0], w[2]-a[2]); }));
     if (opt.flow) flow(front);
     if (gs.length) { const o = new THREE.Mesh(mergeGeometries(gs), fat && !opt.thin ? mat.fat : mat.pipe); o.castShadow = !fat; o.frustumCulled = false; L.pipe.add(o); }
   }
@@ -491,7 +494,7 @@ export function createStage(canvas, onFrame){
     if (dirty > 0) { dirty--; renderer.render(scene, cam); } }
   renderer.setAnimationLoop(tick);
 
-  return { loadHouse, setRoom, draw:(s, o = {}) => { opts = o; draw(s, o); }, ghost, select, twist, floorAt, wallAt, look, hand, turn, spin, round, stopLap, get lapping(){ return !!lap; }, faceDev, walk, walkTo, flow, marks, focus, leaking:n => leakT.has(n), heat, inspect, product, shoot, wake,
+  return { loadHouse, setRoom, draw:(s, o = {}) => { opts = o; draw(s, o); }, ghost, select, twist, floorAt, wallAt, look, hand, turn, spin, round, stopLap, get lapping(){ return !!lap; }, faceDev, walk, walkTo, flow, marks, focus, leaking:n => leakT.has(n), joints:() => joint, heat, inspect, product, shoot, wake,
     spread:v => { spreadTo = v ? 1 : 0; wake(); }, bg:c => { scene.background = new THREE.Color(c); wake(); }, get view(){ return view; }, setSheet:(w, dir) => { sheet = { w:w/1000, dir }; }, stripAt:p => Math.floor((M(sheet.dir ? p.z : p.x)-lo())/sheet.w), strips:() => Math.ceil((hi()-lo())/sheet.w-.001), stripPoly, info:() => renderer.info.render, skip:n => { while (n-- > 0) tick(last+50); last = performance.now(); },
     screen:(x, z) => { v3.set(M(x), TOP, M(z)).project(cam); const b = canvas.getBoundingClientRect(); return [(v3.x+1)/2*b.width+b.left, (1-v3.y)/2*b.height+b.top]; } };
 }
