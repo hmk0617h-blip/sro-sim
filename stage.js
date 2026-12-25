@@ -147,6 +147,7 @@ export function createStage(canvas, onFrame){
     wood:new THREE.MeshStandardMaterial({ map:T.wood(), roughness:.5, side:THREE.DoubleSide }),
     conc:new THREE.MeshStandardMaterial({ map:T.concrete(), roughness:.95, side:THREE.DoubleSide }),
     wall:new THREE.MeshStandardMaterial({ color:'#ece8df', roughness:.9 }), cap:new THREE.MeshStandardMaterial({ color:'#2a2825', roughness:.9 }),
+    leaf:new THREE.MeshStandardMaterial({ color:'#a9744f', roughness:.5 }), step:new THREE.MeshStandardMaterial({ color:'#b9b5ad', roughness:.85 }), pane:new THREE.MeshStandardMaterial({ color:'#cfe6f1', roughness:.12 }),
     skirt:new THREE.MeshStandardMaterial({ color:'#26201d', roughness:.6 }), wood2:new THREE.MeshStandardMaterial({ color:'#6b3f26', roughness:.55 }), frame:new THREE.MeshStandardMaterial({ color:'#f3f3f1', roughness:.4 }),
     glass:new THREE.MeshStandardMaterial({ color:'#b9dcec', transparent:true, opacity:.3, roughness:.05 }),
     chrome:new THREE.MeshStandardMaterial({ color:'#e6e9ea', metalness:1, roughness:.12 }), brass:new THREE.MeshStandardMaterial({ color:'#c99a45', metalness:.95, roughness:.28 }), cream:new THREE.MeshStandardMaterial({ color:'#e9e6d8', roughness:.5 }), tag:new THREE.MeshStandardMaterial({ color:'#ffe62e', roughness:.6 }), lock:new THREE.MeshStandardMaterial({ color:'#2b2c2a', roughness:.7 }),
@@ -173,8 +174,30 @@ export function createStage(canvas, onFrame){
   function loadHouse(url){ houseReady ||= new GLTFLoader().loadAsync(url).then(g => { g.scene.traverse(o => { if (!o.isMesh) return; o.castShadow = !/glass|유리/.test(o.material.name); o.receiveShadow = true; if (o.material.name === '맨바닥') { o.visible = false; } });
       const b = new THREE.Box3().setFromObject(g.scene), s = b.getSize(new THREE.Vector3()), f = new THREE.Mesh(new THREE.PlaneGeometry(s.x, s.z), mat.conc.clone()); f.material.map = mat.conc.map.clone(); f.material.map.repeat.set(s.x/2, s.z/2);
       f.rotation.x = -Math.PI/2; f.position.set((b.min.x+b.max.x)/2, -.003, (b.min.z+b.max.z)/2); f.receiveShadow = true; house.add(g.scene, f); wake(4); return true; }); return houseReady; }
+  // 도면에서 읽은 건물 전체: 벽, 문, 창, 계단, 바닥 (mm 자료)
+  let names = [], shellNow = null; const top = new THREE.Group(), tags = new THREE.Group(); world.add(top, tags);
+  function buildShell(sh){
+    wipe(own); wipe(top); const bag = new Map(), put = (m, g, t) => { const k = t ? 't' : 'o', b = bag.get(k+m.uuid) || { m, t, g:[] }; b.g.push(g.index ? g.toNonIndexed() : g); bag.set(k+m.uuid, b); };
+    const bx = (m, x0, x1, y0, y1, z0, z1, t) => { if (x1-x0 < .003 || y1-y0 < .003 || z1-z0 < .003) return; const g = new THREE.BoxGeometry(x1-x0, y1-y0, z1-z0); g.translate((x0+x1)/2, (y0+y1)/2, (z0+z1)/2); if (m !== mat.wall) return put(m, g, t); const n = g.toNonIndexed(); n.clearGroups(); split(n, 12, 18, t); };
+    const pick2 = (g, a, n) => { const q = new THREE.BufferGeometry(); for (const k of ['position','normal','uv']) { const t = g.attributes[k]; q.setAttribute(k, new THREE.BufferAttribute(t.array.slice(a*t.itemSize, (a+n)*t.itemSize), t.itemSize)); } return q; };
+    const split = (g, a, b, t) => { const n = g.attributes.position.count; put(mat.cap, pick2(g, a, b-a), t); if (a) put(mat.wall, pick2(g, 0, a), t); if (n > b) put(mat.wall, pick2(g, b, n-b), t); };
+    for (const w of sh.walls) { const q = shapeOf(w.p); for (const o of w.h) q.holes.push(shapeOf(o)); const g = new THREE.ExtrudeGeometry(q, { depth:WALL, bevelEnabled:false, curveSegments:1 }); g.rotateX(-Math.PI/2); for (const e of g.groups) put(e.materialIndex ? mat.wall : mat.cap, pick2(g, e.start, e.count)); }
+    // s0~s1은 벽을 따라, d0~d1은 벽 두께 쪽
+    for (const [L, door] of [[sh.doors, true], [sh.wins, false]]) for (const d of L) { const [x0, z0, x1, z1] = d.q.map(M), v = d.v, a = v ? z0 : x0, b = v ? z1 : x1, c = v ? x0 : z0, e = v ? x1 : z1, w = b-a, f = .045, F = (m, s0, s1, y0, y1, d0, d1, t) => v ? bx(m, d0, d1, y0, y1, s0, s1, t) : bx(m, s0, s1, y0, y1, d0, d1, t);
+      if (d.off) { F(mat.wall, a, b, 0, WALL, c, e); continue; } F(mat.wall, a, b, 2.05, WALL, c, e, true);
+      if (door) { if (w > 2.8 && !d.leaf.length) continue; for (const [p, q] of [[a, a+f], [b-f, b]]) F(mat.wood2, p, q, 0, 2.05, c-.01, e+.01); F(mat.wood2, a, b, 2.05-f, 2.05, c-.01, e+.01, true);
+        for (const [h, o] of d.leaf) { const dx = M(o[0]-h[0]), dz = M(o[1]-h[1]), l = Math.hypot(dx, dz); if (l < .3) continue; const g = new THREE.BoxGeometry(l-.03, 2, .036); g.translate(l/2, 1.005, 0); g.rotateY(-Math.atan2(dz, dx)); g.translate(M(h[0]), 0, M(h[1])); put(mat.leaf, g); const k = new THREE.BoxGeometry(.11, .022, .11); k.translate(l-.09, .98, 0); k.rotateY(-Math.atan2(dz, dx)); k.translate(M(h[0]), 0, M(h[1])); put(mat.chrome, k); } }
+      else { F(mat.wall, a, b, 0, .9, c, e); const m = (c+e)/2, g0 = m-.03, g1 = m+.03, n = Math.max(2, Math.round(w/1)); F(mat.frame, a, b, .9, .9+f, g0, g1); F(mat.frame, a, b, 2.05-f, 2.05, g0, g1); for (let i = 0; i <= n; i++) { const p = a+(w-f)*i/n; F(mat.frame, p, p+f, .9, 2.05, g0, g1); } F(mat.glass, a, b, .9, 2.05, m-.005, m+.005); } }
+    for (const t of sh.stairs) { const [x0, z0, x1, z1] = [t.x0, t.y0, t.x1, t.y1].map(M), n = Math.max(3, t.n), inn = (x, z) => names.some(q => inPoly(q.poly, x*1000, z*1000)), rev = t.v ? inn(x1+.35, (z0+z1)/2) && !inn(x0-.35, (z0+z1)/2) : inn((x0+x1)/2, z1+.35) && !inn((x0+x1)/2, z0-.35), rise = Math.min(.17, (WALL-.2)/n);
+      for (let i = 0; i < n; i++) { const a = rev ? n-1-i : i, y = rise*(i+1); t.v ? bx(mat.step, x0+(x1-x0)*a/n, x0+(x1-x0)*(a+1)/n, 0, y, z0, z1) : bx(mat.step, x0, x1, 0, y, z0+(z1-z0)*a/n, z0+(z1-z0)*(a+1)/n); } }
+    for (const b of bag.values()) { const g = mergeGeometries(b.g.map(q => { for (const k of Object.keys(q.attributes)) if (!['position','normal','uv'].includes(k)) q.deleteAttribute(k); return q; })), o = new THREE.Mesh(g, b.m); o.castShadow = b.m !== mat.glass; o.receiveShadow = true; (b.t ? top : own).add(o); }
+    for (const p of sh.floor) own.add(flat(p, -.004, mat.conc, 2)); }
+  function patches(){ // 엄마가 직접 낸 문과 창은 벽에 덧붙여 보인다
+    const g = new THREE.Group(), p = room.poly; for (const o of room.open || []) { if (o.d != null) continue; const a = p[o.e], b = p[(o.e+1) % p.length]; if (!a || !b) continue; const l = M(Math.hypot(b[0]-a[0], b[1]-a[1])), q = new THREE.Group(), w = M(o.w), dr = o.k === 'door', y0 = dr ? 0 : .9, add = (m, x0, x1, v0, v1, d) => { const e = new THREE.Mesh(new THREE.BoxGeometry(x1-x0, v1-v0, d), m); e.position.set((x0+x1)/2, (v0+v1)/2, 0); e.castShadow = e.receiveShadow = true; q.add(e); }, fm = dr ? mat.wood2 : mat.frame;
+      add(dr ? mat.leaf : mat.pane, -w/2, w/2, y0, 2.05, .02); for (const [x0, x1, v0, v1] of [[-w/2, -w/2+.045, y0, 2.05], [w/2-.045, w/2, y0, 2.05], [-w/2, w/2, 2.005, 2.05], ...(dr ? [] : [[-w/2, w/2, .9, .945], [-.022, .022, .9, 2.05]])]) add(fm, x0, x1, v0, v1, .05); q.position.set(M(a[0]+(b[0]-a[0])*o.t), 0, M(a[1]+(b[1]-a[1])*o.t)); q.rotation.y = -Math.atan2(b[1]-a[1], b[0]-a[0]); g.add(q); } return g; }
+  let patch = null;
   function buildOwn(){
-    wipe(own); const add = (g, m, sh = true) => { const o = new THREE.Mesh(g, m); o.castShadow = sh; o.receiveShadow = true; own.add(o); return o; }; const p = room.poly, th = .12;
+    wipe(own); wipe(top); shellNow = null; const add = (g, m, sh = true) => { const o = new THREE.Mesh(g, m); o.castShadow = sh; o.receiveShadow = true; own.add(o); return o; }; const p = room.poly, th = .12;
     let sg = 0; p.forEach((a, i) => { const b = p[(i+1) % p.length]; sg += a[0]*b[1]-b[0]*a[1]; }); const out = sg > 0 ? 1 : -1, conv = k => { const a = p[(k-1+p.length) % p.length], b = p[k % p.length], c = p[(k+1) % p.length]; return ((b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0]))*out > 0; };
     p.forEach((a, i) => { const b = p[(i+1) % p.length], len = M(Math.hypot(b[0]-a[0], b[1]-a[1])), ux = M(b[0]-a[0])/len, uz = M(b[1]-a[1])/len, nx = uz*out, nz = -ux*out, ang = -Math.atan2(uz, ux);
       const box = (s0, s1, y0, y1, d0, d1, m, sh) => { if (s1-s0 < .004 || y1-y0 < .004) return; const g = new THREE.BoxGeometry(s1-s0, y1-y0, d1-d0), o = add(g, m, sh), s = (s0+s1)/2, d = (d0+d1)/2; o.position.set(M(a[0])+ux*s+nx*d, (y0+y1)/2, M(a[1])+uz*s+nz*d); o.rotation.y = ang; };
@@ -185,12 +208,15 @@ export function createStage(canvas, onFrame){
         s = o.b; }
       box(s, len+e1, 0, WALL, 0, th, W); box(Math.max(0, s), len, 0, .08, -.008, 0, mat.skirt); });
   }
-  function sunRoom(){ const b = room.box; sun.position.set(b.cx+4, 9, b.cz-6); sun.target.position.set(b.cx, 0, b.cz); const q = b.s*.75+1; Object.assign(sun.shadow.camera, { left:-q, right:q, top:q, bottom:-q, near:1, far:24 }); sun.shadow.camera.updateProjectionMatrix(); }
+  function boxAll(){ const q = names.flatMap(r => r.poly), xs = q.map(p => M(p[0])), zs = q.map(p => M(p[1])), q3 = house.visible && house.children.length ? new THREE.Box3().setFromObject(house) : null; if (q3 && !q3.isEmpty()) { xs.push(q3.min.x, q3.max.x); zs.push(q3.min.z, q3.max.z); } const b = { x0:Math.min(...xs)-.3, x1:Math.max(...xs)+.3, z0:Math.min(...zs)-.3, z1:Math.max(...zs)+.3 }; b.cx = (b.x0+b.x1)/2; b.cz = (b.z0+b.z1)/2; b.s = Math.max(b.x1-b.x0, b.z1-b.z0); return b; }
+  const seen = () => pose === 'all' && names.length ? boxAll() : room.box;
+  function tagAll(){ wipe(tags); if (pose !== 'all') return; const h = Math.min(1.1, Math.max(.3, seen().s*.024)); for (const n of names) { const s = label(n.name, { bg:n.id === room.id ? '#d6336c' : '#17181a', h }); s.position.set(M(n.at[0]), .9, M(n.at[1])); tags.add(s); } }
+  function sunRoom(){ const b = seen(); sun.position.set(b.cx+4, 9, b.cz-6); sun.target.position.set(b.cx, 0, b.cz); const q = b.s*.75+1; Object.assign(sun.shadow.camera, { left:-q, right:q, top:q, bottom:-q, near:Math.min(1, 6-q), far:Math.max(24, 16+q) }); sun.shadow.camera.updateProjectionMatrix(); }
   const shapeOf = p => { const s = new THREE.Shape(); p.forEach((q, i) => i ? s.lineTo(M(q[0]), -M(q[1])) : s.moveTo(M(q[0]), -M(q[1]))); return s; };
   function flat(p, y, m, rep){ const g = new THREE.ShapeGeometry(shapeOf(p)); g.rotateX(-Math.PI/2); if (rep) { const u = g.attributes.uv, q = g.attributes.position; for (let i = 0; i < u.count; i++) u.setXY(i, q.getX(i)/rep, q.getZ(i)/rep); } const o = new THREE.Mesh(g, m); o.position.y = y; o.receiveShadow = true; return o; }
 
-  function setRoom(r, g){
-    room = r; grid = g; const hs = r.src === 'house'; house.visible = hs; own.visible = !hs; if (!hs) buildOwn(); else wipe(own);
+  function setRoom(r, g, sh, list = []){
+    room = r; grid = g; names = list; const hs = r.src === 'house'; house.visible = hs; own.visible = top.visible = !hs; if (patch) { wipe(patch); world.remove(patch); patch = null; } if (hs) { wipe(own); wipe(top); shellNow = null; } else if (sh) { const k = JSON.stringify(sh); if (k !== shellNow) { buildShell(sh); shellNow = k; } patch = patches(); patch.scale.y = own.scale.y; world.add(patch); } else buildOwn(); lowTop();
     wipe(L.base); L.base.add(flat(r.poly, 0, mat.conc, 2));
     const e = new THREE.BufferGeometry().setFromPoints([...r.poly, r.poly[0]].map(p => new THREE.Vector3(M(p[0]), .004, M(p[1])))); L.base.add(new THREE.Line(e, new THREE.LineBasicMaterial({ color:'#ff5d86' })));
     const xs = r.poly.map(p => M(p[0])), zs = r.poly.map(p => M(p[1])), b = r.box = { x0:Math.min(...xs), x1:Math.max(...xs), z0:Math.min(...zs), z1:Math.max(...zs) }; b.cx = (b.x0+b.x1)/2; b.cz = (b.z0+b.z1)/2; b.s = Math.max(b.x1-b.x0, b.z1-b.z0);
@@ -403,7 +429,7 @@ export function createStage(canvas, onFrame){
   let tws = null; function twist(ps, kind, done){ // 판을 제자리에서 돌려 앉히는 모습. ps: [돌린 뒤의 판, ...]
     if (tws) endTwist(); if (calm) return done(); const G = ps.map(p => { const o = plates([p], kind), x = M(grid.ox)+(p[0]+p[2]/2)*C, z = M(grid.oy)+(p[1]+p[3]/2)*C, q = new THREE.Group(); o.position.set(-x, 0, -z); q.position.set(x, 0, z); q.add(o); L.turn.add(q); return q; }); tws = { G, t:0, done }; wake(); }
   function endTwist(){ const d = tws.done; tws = null; wipe(L.turn); d(); wake(3); }
-  function floorAt(e){ aim(e); return ray.ray.intersectPlane(plane, hit) && hit.distanceTo(cam.position) < 60 ? { x:hit.x*1000, z:hit.z*1000 } : null; }
+  function floorAt(e){ aim(e); return ray.ray.intersectPlane(plane, hit) && hit.distanceTo(cam.position) < (pose === 'all' ? 240 : 60) ? { x:hit.x*1000, z:hit.z*1000 } : null; }
   function wallAt(e){ aim(e); const o = ray.ray.origin, d = ray.ray.direction, p = room.poly, H = view === 'site' ? WALL : WALL*LOWWALL; let best = null;
     const edge = (i, t) => { const a = p[i], b = p[(i+1) % p.length], l = Math.hypot(b[0]-a[0], b[1]-a[1]); t = Math.min(1-250/l, Math.max(250/l, t)); let nx = -(b[1]-a[1])/l, nz = (b[0]-a[0])/l; const x = a[0]+(b[0]-a[0])*t, z = a[1]+(b[1]-a[1])*t; if (!inPoly(p, x+nx*30, z+nz*30)) { nx = -nx; nz = -nz; } return { x, z, nx, nz, e:i, t }; };
     p.forEach((a, i) => { const b = p[(i+1) % p.length], ax = M(a[0]), az = M(a[1]), ex = M(b[0])-ax, ez = M(b[1])-az, den = d.x*ez-d.z*ex; if (Math.abs(den) < 1e-9) return; const s = ((ax-o.x)*ez-(az-o.z)*ex)/den, t = ((ax-o.x)*d.z-(az-o.z)*d.x)/den; if (s <= 0 || t < 0 || t > 1) return; const y = o.y+d.y*s; if (y < 0 || y > H) return;
@@ -415,12 +441,13 @@ export function createStage(canvas, onFrame){
   function hand(on){ const B = THREE.MOUSE, F = THREE.TOUCH; ctl.mouseButtons = on ? { LEFT:B.ROTATE, MIDDLE:B.DOLLY, RIGHT:B.PAN } : { LEFT:null, MIDDLE:B.PAN, RIGHT:B.ROTATE }; ctl.touches = on ? { ONE:F.ROTATE, TWO:F.DOLLY_PAN } : { ONE:null, TWO:F.DOLLY_ROTATE }; }
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   function fly(pos, tar, done, sp = 2){ if (calm) { cam.position.copy(pos); ctl.target.copy(tar); done && done(); wake(); return; } tw = { a:cam.position.clone(), b:pos, c:ctl.target.clone(), d:tar, t:0, done, sp }; wake(); }
-  function fit(){ const a = cam.aspect, v = Math.tan(cam.fov*Math.PI/360), b = room.box, w = b.x1-b.x0+.9, h = b.z1-b.z0+.9; return Math.max(w/(2*v*a), h/(2*v)); }
+  function fit(){ const a = cam.aspect, v = Math.tan(cam.fov*Math.PI/360), b = seen(), w = b.x1-b.x0+.9, h = b.z1-b.z0+.9; return Math.max(w/(2*v*a), h/(2*v))*(pose === 'all' ? a < 1 ? 1.22 : 1.1 : 1); }
   let auto = false, pose = 'orbit'; ctl.addEventListener('start', () => { auto = false; }); canvas.addEventListener('wheel', () => { auto = false; }, { passive:true });
-  function look(v, now){ stopLap(); pose = v; auto = true; tw = go = step = null; rest = 0; const b = room.box, was = view; view = v === 'site' ? 'site' : 'orbit'; ctl.enabled = view === 'orbit'; cam.fov = view === 'site' ? 62 : 45; cam.updateProjectionMatrix(); const t = new THREE.Vector3(b.cx, 0, b.cz);
-    house.scale.y = own.scale.y = view === 'site' ? 1 : LOWWALL;
+  function look(v, now){ stopLap(); pose = v; auto = true; tw = go = step = null; rest = 0; const b = seen(), was = view; ctl.maxDistance = v === 'all' ? 110 : 40; cam.near = v === 'all' ? .4 : .02; cam.far = v === 'all' ? 260 : 120; view = v === 'site' ? 'site' : 'orbit'; ctl.enabled = view === 'orbit'; cam.fov = view === 'site' ? 62 : 45; cam.updateProjectionMatrix(); const t = new THREE.Vector3(b.cx, 0, b.cz+(v === 'all' && cam.aspect < 1 ? fit()*.05 : 0));
+    house.scale.y = own.scale.y = view === 'site' ? 1 : LOWWALL; if (patch) patch.scale.y = own.scale.y; lowTop(); tagAll(); sunRoom();
     if (view === 'site') { if (was !== 'site' || !inPoly(room.poly, site.x*1000, site.z*1000)) startSite(); applySite(); }
-    else { const d = fit(); if (was === 'site') { cam.position.set(site.x, 1.6, site.z); ctl.target.copy(t); } const q = v === 'top' ? new THREE.Vector3(b.cx, d*1.06, b.cz+.01) : new THREE.Vector3(b.cx+d*.1, d*.92, b.cz+d*.66); if (now) { tw = null; cam.position.copy(q); ctl.target.copy(t); cam.lookAt(t); cam.updateMatrixWorld(); } else fly(q, t); } wake(4); }
+    else { const d = fit(); if (was === 'site') { cam.position.set(site.x, 1.6, site.z); ctl.target.copy(t); } const q = v === 'top' ? new THREE.Vector3(b.cx, d*1.06, b.cz+.01) : v === 'all' ? new THREE.Vector3(b.cx, d*.98, b.cz+d*.56) : new THREE.Vector3(b.cx+d*.1, d*.92, b.cz+d*.66); if (now) { tw = null; cam.position.copy(q); ctl.target.copy(t); cam.lookAt(t); cam.updateMatrixWorld(); } else fly(q, t); } wake(4); }
+  const lowTop = () => { top.visible = own.visible && view === 'site'; }; // 위에서 볼 때는 문과 창 윗부분을 걷어 안이 보인다
   function startSite(){ const b = room.box, d = st && (st.dev.water || st.dev.elec); // 분배기 앞에서, 없으면 방 모서리에서 안쪽을 본다
     let best = null; const tx = b.cx, tz = b.cz; if (d) best = [M(d.x)+d.nx*.55, M(d.z)+d.nz*.55]; else { let q = -1; for (const [i, j] of grid.cells) { const x = M(grid.cx(i)), z = M(grid.cy(j)), s = Math.hypot(x-tx, z-tz) - (i+j)*-.01; if (s > q && grid.mask.has(key(i+2, j)) + grid.mask.has(key(i-2, j)) + grid.mask.has(key(i, j+2)) + grid.mask.has(key(i, j-2)) >= 2) { q = s; best = [x, z]; } } }
     best ||= [tx, tz]; site.x = best[0]; site.z = best[1]; let vx = tx-site.x, vz = tz-site.z; if (d) { vx += d.nx*.8; vz += d.nz*.8; } site.yaw = Math.atan2(-vx, -vz); site.pitch = -.42; }
@@ -429,7 +456,7 @@ export function createStage(canvas, onFrame){
   let lap = null; const LAP = 9, lapAt = t => { const k = .12; return t < k ? t*t/(2*k*(1-k)) : t > 1-k ? 1-(1-t)**2/(2*k*(1-k)) : (t-k/2)/(1-k); };
   function round(end){ if (lap) return stopLap(); if (tw) { cam.position.copy(tw.b); ctl.target.copy(tw.d); tw = null; } auto = false; rest = 0; go = step = null; lap = { t:0, a:0, s:1, k:roomy(), end }; wake(); }
   function roomy(){ // 도는 동안 방이 화면 밖으로 안 나가려면 얼마나 물러나야 하나. 일부러 크게 보고 있으면 그대로 둔다
-    if (view !== 'orbit') return 1; const p = cam.position.clone(), q = cam.quaternion.clone(), v = new THREE.Vector3(), far = () => { cam.updateMatrixWorld(); return Math.max(...room.poly.map(c => { v.set(M(c[0]), TOP, M(c[1])).project(cam); return Math.max(Math.abs(v.x), Math.abs(v.y)); })); }; const m0 = far(); let m = m0;
+    if (view !== 'orbit') return 1; const p = cam.position.clone(), q = cam.quaternion.clone(), v = new THREE.Vector3(), far = () => { cam.updateMatrixWorld(); return Math.max(...(pose === 'all' && names.length ? (b => [[b.x0, b.z0],[b.x1, b.z0],[b.x1, b.z1],[b.x0, b.z1]].map(q => q.map(k => k*1000)))(boxAll()) : room.poly).map(c => { v.set(M(c[0]), TOP, M(c[1])).project(cam); return Math.max(Math.abs(v.x), Math.abs(v.y)); })); }; const m0 = far(); let m = m0;
     if (m0 < 1.08) for (let i = 0; i < 24; i++) { spinBy(Math.PI/12); m = Math.max(m, far()); } cam.position.copy(p); cam.quaternion.copy(q); cam.updateMatrixWorld(); return m0 < 1.08 ? Math.min(2.4, Math.max(1, m/Math.max(.92, m0))) : 1; }
   function stopLap(){ if (!lap) return; const f = lap.end; lap = null; f && f(); }
   canvas.addEventListener('pointerdown', stopLap);

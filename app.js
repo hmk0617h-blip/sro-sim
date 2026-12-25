@@ -1,6 +1,6 @@
 import { P, LOW, UP, TERM, TERMUP, termHalves, termSpot, terminalOf, exits, bringBack, fitRoll, LIMIT, WATT, key, makeGrid, polyArea, inPoly, occ, cellsOf, fits, autoLower, autoLowers, autoUpper, autoUppers, wireAlts, wireList, seamsOf, sheets, zone, pipeLen, runs, reach, autoLoops, sidePos, rollFor, breaks, real, coldOf, bestWire, heatStep, cutPlan, sheetDir } from './core.js';
 import { createStage, loopColor } from './stage.js';
-import { openCad, findRooms, readSizes, sketch, wallSegs } from './plan.js';
+import { openCad, findRooms, shell, openings, readSizes, sketch, wallSegs } from './plan.js';
 
 const $ = id => document.getElementById(id), KEY = 'sro-site-v1';
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
@@ -32,7 +32,7 @@ let hist = [], futr = [], T = null, on = false, thumbs = {}, pics = {}, house = 
 const stage = createStage($('cv'), frame);
 
 // ── 저장 ──
-const pack = () => { const o = { v:1, cur:S.cur, roll:S.roll, game:S.game, rooms:S.rooms.map(({ box, ...r }) => ({ ...r, L:{ ...r.L, loops:r.L.loops.map(({ _ends, _lane, ...l }) => l) } })) }; if (held) { const q = o.rooms.find(r => r.id === room.id).L; q[step] = [...q[step], from]; if (was) Object.assign(q, JSON.parse(was)); } return o; };
+const pack = () => { const o = { v:1, cur:S.cur, roll:S.roll, game:S.game, plans:Object.fromEntries(Object.entries(S.plans || {}).filter(([k]) => S.rooms.some(r => r.sh === k))), rooms:S.rooms.map(({ box, ...r }) => ({ ...r, L:{ ...r.L, loops:r.L.loops.map(({ _ends, _lane, ...l }) => l) } })) }; if (held) { const q = o.rooms.find(r => r.id === room.id).L; q[step] = [...q[step], from]; if (was) Object.assign(q, JSON.parse(was)); } return o; };
 let sv; function save(){ clearTimeout(sv); sv = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(pack())); } catch (e) {} }, 250); }
 const snap = () => JSON.stringify({ ...L, loops:L.loops.map(({ _ends, _lane, ...l }) => l), open });
 function mark(){ hist.push(snap()); if (hist.length > 80) hist.shift(); futr = []; }
@@ -180,14 +180,15 @@ function tools(){
   if (step === 'run') { h = B('fire', on ? '난방 끄기' : '난방 켜기', { go:1 })+recSeg()+lineM+(on && flts.length ? B('tour', `고칠 곳 ${flts.length}곳`) : '')+Mn('more', '더보기'); pop.more = box('보기', B('spread', '층 벌려 보기', { on:spread })+B('fin', '마감재 덮기', { on:L.fin }))+(byRec() && !playing() ? box('추천', B('why', '추천 설명')+B('other', `${NAME[OTHER[recR.t]]}으로 다시 깔기`)) : ''); }
   if (menu && !pop[menu]) menu = null; $('pop').hidden = !menu; $('pop').innerHTML = menu ? pop[menu] : '';
   $('tools').innerHTML = h+B('none', '모두 빼기', { off:!filled() });
-  document.querySelectorAll('[data-v]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === cam)); $('pad').hidden = cam !== 'site';
+  document.querySelectorAll('[data-v]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === cam)); $('pad').hidden = cam !== 'site'; $('allB').hidden = !hasAll();
 }
 let tipT = 0; const TL = i => !!LOWS[i][4], TU = i => !!UPS[i][4], show = t => { const e = $('tip'); e.textContent = t; e.className = ''; };
 const say = (t, bad) => { show(t); if (bad) $('tip').className = 'bad'; clearTimeout(tipT); tipT = setTimeout(() => { tipT = 0; guide(); }, bad ? 2600 : 4200); }, hush = () => { clearTimeout(tipT); tipT = 0; };
 function guide(){
   if (tipT) return;
   const l = L.loops[open]; let t = '';
-  if (hand) t = cam === 'site' ? '끌어서 둘러보고, 바닥을 누르면 그리로 걸어가요.' : step === 'room' ? (q => `가로 ${c1(q.w)}cm, 세로 ${c1(q.h)}cm, 넓이 ${f1(q.a)}㎡예요.`)(sizeOf(room)) : step === 'run' ? '끌어서 돌리고, 두 손가락이나 휠로 키워요.' : '끌어도 돌아가요. 다시 깔려면 아래 도구를 누르세요.';
+  if (cam === 'all') t = '들어갈 방을 누르세요. 끌면 돌아가고, 휠이나 두 손가락으로 키워요.';
+  else if (hand) t = cam === 'site' ? '끌어서 둘러보고, 바닥을 누르면 그리로 걸어가요.' : step === 'room' ? (q => `가로 ${c1(q.w)}cm, 세로 ${c1(q.h)}cm, 넓이 ${f1(q.a)}㎡예요.`)(sizeOf(room)) : step === 'run' ? '끌어서 돌리고, 두 손가락이나 휠로 키워요.' : '끌어도 돌아가요. 다시 깔려면 아래 도구를 누르세요.';
   else if (step === 'room') t = tool === 'door' || tool === 'win' ? '문이나 창을 낼 벽을 누르세요. 다시 누르면 없어져요.' : `${room.name} 현장이에요. 순서대로 깔아 보세요.`;
   else if (step === 'ins') t = `바닥을 눌러 ${cm(roll().w)}cm 폭 시트를 깔아요.${L.low.length ? ' 하판은 잠깐 숨겼어요.' : ''}`;
   else if (step === 'dev') t = `${HEAD[wt]}를 ${L.dev[wt] ? '옮길' : '걸'} 벽을 누르세요.`;
@@ -216,11 +217,12 @@ function pickN(n){ // 추천을 1라인짜리, 2라인짜리로 바로 바꾼다
 const lineBtns = () => L.loops.length > 1 ? `<div class="seg" role="group" aria-label="라인 골라 보기"><button data-ln="-1" aria-pressed="${soloIn() == null}">전체</button>${L.loops.map((l, i) => `<button data-ln="${i}" aria-pressed="${soloIn() === i}">${tintOn() ? `<i class="dot" style="background:${lineCol(l, i)}"></i>` : ''}${i+1}라인</button>`).join('')}</div>` : '';
 function showLine(i){ solo = i; if (step !== 'wire' && step !== 'run') setStep('wire'); hush(); refresh(); const l = L.loops[i]; say(l ? `${i+1}라인만 보고 있어요. ${NAME[l.t]} ${f1(len(l))}m예요.` : '모든 라인을 보고 있어요.'); }
 let seeLow = false; const onlyWire = () => step === 'wire' && !seeLow && L.loops.length > 0; // 배선 화면은 줄만 보인다. 줄을 짜기 시작하면 홈을 따라가게 하판이 다시 보인다
-function refresh(all = true){ stage.setSheet(roll().w, dirOf(room)); stage.draw(L, { sheet:step === 'ins', flow:on, devs:step === 'dev', gaps:step === 'up' && tool === 'bond', zone:step === 'wire' && tool === 'put' && !hand && L.dev[wt] ? wt : null, can:runSet(), head:step === 'wire' && open >= 0 && !L.loops[open]?.closed ? L.loops[open]?.nodes.at(-1) : null, nums:numsOn(), edge:numsOn() && cam !== 'site', real:!tintOn(), thin:step === 'up' || (step === 'run' && !spread), wide:step === 'wire', only:onlyWire(), solo:soloIn(), badge:(step === 'wire' || step === 'run') && L.loops.length > 1, dims:step === 'room' && ruler, name:step === 'dev' ? wt : null, eye:cam === 'site', spread }); if (all) { side(); tools(); guide(); save(); } }
+function refresh(all = true){ stage.setSheet(roll().w, dirOf(room)); stage.draw(L, { sheet:step === 'ins', flow:on, devs:step === 'dev', gaps:step === 'up' && tool === 'bond', zone:step === 'wire' && tool === 'put' && !hand && L.dev[wt] ? wt : null, can:runSet(), head:step === 'wire' && open >= 0 && !L.loops[open]?.closed ? L.loops[open]?.nodes.at(-1) : null, nums:numsOn(), edge:numsOn() && cam !== 'site', real:!tintOn(), thin:step === 'up' || (step === 'run' && !spread), wide:step === 'wire', only:onlyWire(), solo:soloIn(), badge:(step === 'wire' || step === 'run') && L.loops.length > 1, dims:step === 'room' && ruler && cam !== 'all', name:step === 'dev' ? wt : null, eye:cam === 'site', spread }); if (all) { side(); tools(); guide(); save(); } }
 
 // ── 방 바꾸기 ──
 let cam = 'orbit';
-function enter(id){ if (room) drop(); room = S.rooms.find(r => r.id === id) || S.rooms[0]; S.cur = room.id; L = room.L; L.fin = false; grid = makeGrid(room.poly); hist = []; futr = []; open = -1; held = null; lastF = lastP = flip = sel = null; solo = -1; stage.select(null); stopRun(); ensureDev(); mendElec(); orderLines(); if (L.loops.length && !L.loops.some(l => l.t === wt)) wt = L.loops[0].t; stage.setRoom(room, grid); refresh(); stage.look(cam); stage.ghost(null); }
+function enter(id){ if (room) drop(); room = S.rooms.find(r => r.id === id) || S.rooms[0]; S.cur = room.id; L = room.L; L.fin = false; grid = makeGrid(room.poly); hist = []; futr = []; open = -1; held = null; lastF = lastP = flip = sel = null; solo = -1; stage.select(null); stopRun(); ensureDev(); mendElec(); orderLines(); if (L.loops.length && !L.loops.some(l => l.t === wt)) wt = L.loops[0].t; setWallsOf(); refresh(); stage.look(cam); stage.ghost(null); }
+const shOf = r => r.sh && S.plans?.[r.sh] || null, setWallsOf = () => stage.setRoom(room, grid, shOf(room), kin().map(r => ({ id:r.id, name:r.name, poly:r.poly, at:mid(r.poly) }))), hasAll = () => kin().length > 1 && (room.src === 'house' || !!shOf(room));
 function add(name, poly, src, o = {}){ const r = { id:'r'+Date.now().toString(36)+Math.random().toString(36).slice(2, 5), name, poly, src, open:[], L:blank(), ...o }; S.rooms.push(r); return r; }
 function rooms(){ // 도면마다 작은 지도와 방 이름. 새로 넣은 도면이 위에 온다
   const g = new Map(); for (const r of S.rooms) { const k = r.src === 'house' ? '예시 아파트' : r.plan || '내가 만든 방'; g.has(k) ? g.get(k).push(r) : g.set(k, [r]); }
@@ -323,7 +325,7 @@ function snipAll(c, term){ // 빠진 자리를 지나던 줄을 그 자리에서
   return cut; }
 function act(e, first){ // 누르거나 끌 때마다
   const f = stage.floorAt(e), once = m => { if (first) say(m, true); }, edit = fn => { if (!stroke.marked) { mark(); stroke.marked = true; } fn(); refresh(false); };
-  if (step === 'room') { if (!first || (tool !== 'door' && tool !== 'win')) return; const w = stage.wallAt(e); if (!w) return once('벽을 눌러 주세요.'); const i = room.open.findIndex(o => o.e === w.e && Math.abs(o.t-w.t) < .12); if (i >= 0) room.open.splice(i, 1); else { const a = room.poly[w.e], b = room.poly[(w.e+1) % room.poly.length], l = Math.hypot(b[0]-a[0], b[1]-a[1]), W = tool === 'door' ? 900 : Math.min(1500, l*.6), t = Math.min(1-(W/2+60)/l, Math.max((W/2+60)/l, w.t)); if (l < W+160) return once('벽이 짧아서 못 내요.'); room.open.push({ e:w.e, t, w:W, k:tool === 'door' ? 'door' : 'win' }); } stage.setRoom(room, grid); return refresh(); }
+  if (step === 'room') { if (!first || (tool !== 'door' && tool !== 'win')) return; const w = stage.wallAt(e); if (!w) return once('벽을 눌러 주세요.'); const i = room.open.findIndex(o => o.e === w.e && Math.abs(o.t-w.t) < .12); if (i >= 0) { const [o] = room.open.splice(i, 1), sh = shOf(room); if (o.d != null && sh) { sh[o.k === 'door' ? 'doors' : 'wins'][o.d].off = 1; for (const q of S.rooms) if (q.sh === room.sh) q.open = q.open.filter(t => t.d !== o.d || t.k !== o.k); } } else { const a = room.poly[w.e], b = room.poly[(w.e+1) % room.poly.length], l = Math.hypot(b[0]-a[0], b[1]-a[1]), W = tool === 'door' ? 900 : Math.min(1500, l*.6), t = Math.min(1-(W/2+60)/l, Math.max((W/2+60)/l, w.t)); if (l < W+160) return once('벽이 짧아서 못 내요.'); room.open.push({ e:w.e, t, w:W, k:tool === 'door' ? 'door' : 'win' }); } setWallsOf(); return refresh(); }
   if (step === 'dev' || step === 'wire' && (tool === 'dev' || !L.dev[wt])) { if (!first) return; const w = stage.wallAt(e); if (!w) return once('벽을 눌러 주세요.');
     if (inDoor(w)) return once('문이나 뚫린 자리예요. 벽에 걸어 주세요.'); if (wt === 'boiler' ? !roomFor(w, L.dev) : wt === 'water' && L.dev.boiler && !roomFor(L.dev.boiler, { water:w })) return once('보일러와 분배기, 조절기는 조금 더 띄워 걸어 주세요.'); let gone = '';
     edit(() => { gone = freeDev(wt); L.dev[wt] = { x:Math.round(w.x), z:Math.round(w.z), nx:w.nx, nz:w.nz }; if (wt === 'water' && L.low.length) L.low.some(p => p[4]) || lowSet().size > grid.cells.length*.8 ? putTerm() : 0; }); if (step === 'wire') tool = 'put'; refresh(); return say((gone ? gone+' ' : '')+(wt === 'boiler' ? (L.dev.water ? '보일러를 걸고 분배기까지 배관을 이었어요.' : '보일러를 걸었어요. 분배기도 걸면 배관이 이어져요.') : wt === 'elec' ? '온도조절기를 걸었어요.' : theTerm() ? '분배기를 걸고 앞에 터미널 하판을 맞췄어요.' : '분배기를 걸었어요. 하판에서 터미널부터 놓으세요.')); }
@@ -361,16 +363,18 @@ cv.addEventListener('contextmenu', e => e.preventDefault());
 cv.addEventListener('wheel', () => { if (tour) tour.auto = false; }, { passive:true });
 cv.addEventListener('pointerdown', e => { if (tour) tour.auto = false; pts.set(e.pointerId, e); cv.focus({ preventScroll:true }); if (pts.size > 1) { if (stroke?.marked && down?.touch) finish(); down = null; stroke = null; stage.ghost(null); return; }
   if (e.button || inspecting) { down = e.button && cam === 'site' && !inspecting ? { look:true, x:e.clientX, y:e.clientY } : null; return; }
+  if (cam === 'all') { down = { all:true, x0:e.clientX, y0:e.clientY }; return; }
   if (cam === 'site' && hand) { down = { look:true, x:e.clientX, y:e.clientY, x0:e.clientX, y0:e.clientY }; return; } if (hand || on || step === 'run') return;
   stroke = {}; down = { x:e.clientX, y:e.clientY, touch:e.pointerType !== 'mouse', go:e.pointerType === 'mouse' }; hover(e); if (down.go) act(e, true); });
 cv.addEventListener('pointermove', e => { const q = pts.get(e.pointerId);
   if (cam === 'site' && pts.size === 2 && q) { stage.turn((e.clientX-q.clientX)*.6, (e.clientY-q.clientY)*.6); pts.set(e.pointerId, e); return; } if (q) pts.set(e.pointerId, e);
+  if (cam === 'all') { cv.style.cursor = 'pointer'; return; } if (cv.style.cursor) cv.style.cursor = '';
   if (down?.look) { stage.turn(e.clientX-down.x, e.clientY-down.y); down.x = e.clientX; down.y = e.clientY; return; }
   if (!down) { if (!pts.size && e.pointerType === 'mouse') hover(e); return; }
   if (!down.go) { if (Math.hypot(e.clientX-down.x, e.clientY-down.y) < 9) return; down.go = true; const a = { clientX:down.x, clientY:down.y }; act(a, true); }
   if (stroke) { const x0 = down.lx ?? down.x, y0 = down.ly ?? down.y, n = Math.min(80, Math.ceil(Math.hypot(e.clientX-x0, e.clientY-y0)/7) || 1); for (let k = 1; k <= n; k++) act({ clientX:x0+(e.clientX-x0)*k/n, clientY:y0+(e.clientY-y0)*k/n }, false); down.lx = e.clientX; down.ly = e.clientY; hover(e); } });
 function finish(){ const m = stroke?.marked; stroke = null; down = null; if (m) refresh(); }
-const upEv = e => { pts.delete(e.pointerId); if (!down) return; if (down.look) { if (hand && down.x0 != null && Math.hypot(e.clientX-down.x0, e.clientY-down.y0) < 7) { const f = stage.floorAt(e); if (f) stage.walkTo(f); } down = null; return; }
+const upEv = e => { pts.delete(e.pointerId); if (!down) return; if (down.all) { const d = down; down = null; if (e.type === 'pointerup' && Math.hypot(e.clientX-d.x0, e.clientY-d.y0) < 8) tapRoom(e); return; } if (down.look) { if (hand && down.x0 != null && Math.hypot(e.clientX-down.x0, e.clientY-down.y0) < 7) { const f = stage.floorAt(e); if (f) stage.walkTo(f); } down = null; return; }
   if (e.type === 'pointerup') { if (!down.go) act(e, true); else if (held && stroke?.lift && Math.hypot(e.clientX-stroke.lift[0], e.clientY-stroke.lift[1]) > 14) act(e, true); } finish(); if (e.pointerType !== 'mouse') { stage.ghost(null); $('float').hidden = true; } else hover(e); };
 addEventListener('pointerup', upEv); addEventListener('pointercancel', upEv); cv.addEventListener('pointerleave', () => { if (!down) { stage.ghost(null); $('float').hidden = true; } });
 
@@ -489,7 +493,7 @@ $('fFix').onclick = () => { if (!tour || tour.i < 0) { tour = { auto:true }; ret
   const c = cam; setStep(f.step); if (f.step === 'wire' && f.t) { wt = f.t; open = f.open ? f.loop : L.loops.findIndex(l => l.t === wt && !l.closed); tool = L.dev[wt] ? 'put' : 'dev'; refresh(); } if (c !== 'site') stage.focus(f); };
 
 // ── 단추 ──
-const setStep = s => { menu = null; if (s !== 'dev' && wt === 'boiler') wt = 'water'; hush(); drop(); step = s; seeLow = false; tool = s === 'dev' || s === 'wire' && !L.dev[wt] ? 'dev' : 'put'; if (s === 'low' && L.dev.water && !theTerm() && termSpot(grid, L.dev.water)) size.low = LOWS.length-1; else if (s === 'low' && TL(size.low)) size.low = 0; if (s !== 'run') { if (on) stopRun(); spread = false; stage.spread(false); if (L.fin) L.fin = false; } if (s === 'run' || s === 'room') hand = true; else hand = false; stage.hand(hand); refresh(); if (s === 'room') $('side').scrollTop = 0; if (s === 'dev') stage.faceDev(L.dev[wt] || L.dev.water || L.dev.elec); };
+const setStep = s => { if (cam === 'all' && s !== 'room') { cam = 'orbit'; stage.look(cam); } menu = null; if (s !== 'dev' && wt === 'boiler') wt = 'water'; hush(); drop(); step = s; seeLow = false; tool = s === 'dev' || s === 'wire' && !L.dev[wt] ? 'dev' : 'put'; if (s === 'low' && L.dev.water && !theTerm() && termSpot(grid, L.dev.water)) size.low = LOWS.length-1; else if (s === 'low' && TL(size.low)) size.low = 0; if (s !== 'run') { if (on) stopRun(); spread = false; stage.spread(false); if (L.fin) L.fin = false; } if (s === 'run' || s === 'room') hand = true; else hand = false; stage.hand(hand); refresh(); if (s === 'room') $('side').scrollTop = 0; if (s === 'dev') stage.faceDev(L.dev[wt] || L.dev.water || L.dev.elec); };
 $('steps').onclick = e => { if (e.target.closest('#newBtn')) return home(); const b = e.target.closest('[data-s]'); if (b) setStep(b.dataset.s); };
 $('side').addEventListener('click', e => { const b = e.target.closest('[data-line]'); if (b) showLine(solo === +b.dataset.line && soloIn() != null ? -1 : +b.dataset.line); });
 $('tools').onclick = e => { const m = e.target.closest('[data-m]'), had = menu; if (m) { menu = had === m.dataset.m ? null : m.dataset.m; return tools(); } menu = null; toolClick(e); if (had) tools(); };
@@ -568,7 +572,8 @@ function fillWire(n){ if (canKeep(n)) { const old = doneOf(), all = L.loops.filt
     if (!r.err && !r.hard && r.loops.length === n-old.length) { const was = L.loops; L.loops = [...all, ...r.loops.map(nodes => ({ t:wt, nodes, closed:true }))]; const bad = faults().length, now = L.loops; L.loops = was; if (!bad) { mark(); L.loops = now; open = solo = -1; orderLines(); refresh(); return say(`깔아 둔 줄은 그대로 두고 ${r.loops.length}라인을 더 깔았어요. ${r.len.map(v => f1(v)+'m').join(', ')}예요.`); } } }
   const sw = swapIn(() => pickN(n > 2 ? 0 : n)); if (sw) say(`${doneOf().length}라인으로 깔았어요.${sw}`); }
 $('flX').onclick = () => $('fillD').close(); $('fillD').addEventListener('click', e => { if (e.target === $('fillD')) return $('fillD').close(); const b = e.target.closest('[data-fl]'); if (!b) return; $('fillD').close(); fillWire(+b.dataset.fl); });
-const view = v => { cam = v; if (v === 'site' && step === 'room') { hand = true; } stage.look(v); stage.hand(hand); tools(); refresh(); };
+const view = v => { cam = v; if (v === 'site' && step === 'room') { hand = true; } hush(); if (v === 'all') { drop(); stage.ghost(null); } stage.look(v); stage.hand(hand || v === 'all'); tools(); refresh(); };
+function tapRoom(e){ const f = stage.floorAt(e), r = f && kin().find(r => inPoly(r.poly, f.x, f.z)); if (!r) return say('방 안쪽을 눌러 주세요.', true); cam = 'orbit'; enter(r.id); stage.hand(hand); tools(); say(`${r.name}에 들어왔어요. 넓이는 ${f1(polyArea(r.poly)/1e6)}㎡예요.`); }
 const lapB = () => { const o = stage.lapping; $('lapB').innerHTML = o ? '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>멈추기' : ico('rot')+'돌리기'; $('lapB').setAttribute('aria-pressed', o); };
 function lapGo(){ if (!stage.lapping) { drop(); stage.ghost(null); } stage.round(lapB); lapB(); }
 $('cams').onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.id === 'lapB') return lapGo(); if (b.dataset.v !== cam) { view(b.dataset.v); return; } hand = true; stage.hand(true); drop(); stage.ghost(null); stage.spin(Math.PI/4); hush(); refresh(); };
@@ -604,7 +609,7 @@ function preview(cad, res, polys){ // 읽은 도면을 그대로 보여 주고 �
 let busy = false, ready = false;
 async function form(job){ // 형성 중 화면을 띄우고 일을 한 뒤 현장을 연다
   if (busy) return; busy = true; msg(''); $('home').hidden = true; $('load').hidden = false; $('app').inert = true; $('loadC').getContext('2d').clearRect(0, 0, 1040, 1040); $('loadG').innerHTML = ''; const t0 = performance.now();
-  try { await stepTo('현장을 준비하고 있어요', 6); while (!ready) await wait(80); const r = await job(); await stepTo('벽과 바닥을 세우고 있어요', 88); setCam('orbit'); step = 'room'; enter(r.id); setStep('room'); await stepTo('다 됐어요', 100); await wait(Math.max(350, 1700-(performance.now()-t0))); leave(); save(); return r; }
+  try { await stepTo('현장을 준비하고 있어요', 6); while (!ready) await wait(80); const r = await job(); await stepTo('벽과 바닥을 세우고 있어요', 88); const all = r.sh && S.rooms.filter(q => q.sh === r.sh).length > 1; setCam(all ? 'all' : 'orbit'); step = 'room'; enter(r.id); setStep('room'); if (all) stage.hand(true); await stepTo('다 됐어요', 100); await wait(Math.max(350, 1700-(performance.now()-t0))); leave(); save(); return r; }
   catch (e) { home(); if (e.trace) trace(e.trace); else msg(e.say || '이 파일은 못 읽었어요. 캐드에서 DXF로 다시 저장해서 넣어 보세요.'); }
   finally { busy = false; } }
 const setCam = v => { cam = v; }, stop = o => { throw o; };
@@ -615,12 +620,12 @@ $('sizeF').onsubmit = async e => { e.preventDefault(); const v = $('sizeI').valu
   if (r) { $('sizeI').value = ''; say(z.length > 1 ? `방 ${z.length}개를 만들었어요. 왼쪽 위 방 이름을 누르면 바꿀 수 있어요.` : `가로 ${mLen(z[0].w)}, 세로 ${mLen(z[0].h)} 현장이에요.`); } };
 async function take(f){ if (!f) return; const n = f.name.normalize('NFC'), cadFile = /\.(dwg|dxf)$/i.test(n);
   if (/\.pdf$/i.test(n)) return msg('PDF는 아직 못 읽어요. 캐드 파일(DWG)이나 그림으로 넣어 주세요.'); if (!cadFile && !f.type.startsWith('image/')) return msg('캐드 파일(DWG, DXF)이나 도면 그림을 넣어 주세요.');
-  if (!cadFile) return picture(f); let found = 0;
+  if (!cadFile) return picture(f); let found = 0, sid = null, built = null;
   const r = await form(async () => { await stepTo('도면을 읽고 있어요', 20); const cad = await openCad(await f.arrayBuffer(), n); if (!cad.segs.length) stop({ say:'도면에서 선을 못 찾았어요. 다른 파일을 넣어 주세요.' }); preview(cad); await stepTo('방을 찾고 있어요', 50); await wait(350); const res = findRooms(cad);
-    if (!res.rooms.length) { const k = sketch(cad); stop(k ? { trace:{ c:k.c, mm:1/k.k } } : { say:res.why }); } found = res.rooms.length; preview(cad, res, res.rooms.map(q => q.poly)); await stepTo(`방 ${found}개를 찾았어요`, 75); await wait(700);
+    if (!res.rooms.length) { const k = sketch(cad); stop(k ? { trace:{ c:k.c, mm:1/k.k } } : { say:res.why }); } found = res.rooms.length; preview(cad, res, res.rooms.map(q => q.poly)); await stepTo(`방 ${found}개를 찾았어요. 벽, 문, 창을 읽고 있어요`, 70); await wait(60); let sh = null; try { sh = shell(cad, res); if (sh && !sh.walls.length) sh = null; if (sh && sh.doors.length+sh.wins.length) openings(res.rooms, sh); } catch (e) { console.warn(e); sh = null; } found = res.rooms.length; if (sh) { (S.plans ||= {})[sid = 's'+Date.now().toString(36)] = sh; built = sh; await stepTo(`방 ${found}개, 문 ${sh.doors.length}개, 창 ${sh.wins.length}개를 찾았어요`, 80); } await wait(700);
     const plan = n.replace(/\.[^.]+$/, ''), used = q => q.L.low.length || q.L.loops.length || q.L.ins.length, same = (a, b) => a.name === b.name && JSON.stringify(a.poly) === JSON.stringify(b.poly); S.rooms = S.rooms.filter(q => q.plan !== plan || used(q)); // 같은 도면을 다시 넣으면 깔던 방은 남긴다
-    return res.rooms.map(q => S.rooms.find(o => o.plan === plan && same(o, q)) || add(q.name, q.poly, 'own', { open:q.open, plan }))[0]; });
-  if (r) say(found > 1 ? `방 ${found}개를 찾아서 ${r.name}부터 열었어요. 방은 왼쪽 위에서 바꿔요.` : `${r.name} 현장이에요.`); }
+    return res.rooms.map(q => { const o = S.rooms.find(o => o.plan === plan && same(o, q)); return o ? Object.assign(o, sid ? { sh:sid, open:q.open } : {}) : add(q.name, q.poly, 'own', { open:q.open, plan, ...(sid ? { sh:sid } : {}) }); })[0]; });
+  if (r) say(found > 1 && built ? `도면대로 방 ${found}개를 세웠어요. 깔 방을 누르세요.` : found > 1 ? `방 ${found}개를 찾아서 ${r.name}부터 열었어요. 방은 왼쪽 위에서 바꿔요.` : `${r.name} 현장이에요.`); }
 $('file').onchange = e => { const f = e.target.files[0]; take(f); e.target.value = ''; };
 addEventListener('dragover', e => { e.preventDefault(); $('home').classList.add('over'); }); addEventListener('dragleave', e => { if (!e.relatedTarget) $('home').classList.remove('over'); });
 addEventListener('drop', e => { e.preventDefault(); $('home').classList.remove('over'); if (!$('home').hidden) take(e.dataTransfer.files[0]); });
