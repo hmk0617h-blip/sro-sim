@@ -1,4 +1,4 @@
-import { P, LOW, UP, TERM, TERMUP, termHalves, termSpot, terminalOf, exits, bringBack, fitRoll, LIMIT, WATT, key, makeGrid, polyArea, inPoly, occ, cellsOf, fits, autoLower, autoLowers, autoUpper, autoUppers, wireAlts, wireList, seamsOf, sheets, zone, pipeLen, runs, reach, autoLoops, sidePos, rollFor, breaks, real, coldOf, bestWire, heatStep, cutPlan, sheetDir } from './core.js';
+import { P, LOW, UP, TERM, TERMUP, termHalves, termSpot, terminalOf, exits, bringBack, fitRoll, LIMIT, WATT, key, makeGrid, polyArea, inPoly, occ, cellsOf, fits, autoLower, autoLowers, autoUpper, autoUppers, wireAlts, wireList, seamsOf, sheets, zone, pipeLen, runs, reach, autoLoops, sidePos, rollFor, breaks, real, coldOf, bestWire, checkWire, heatStep, cutPlan, sheetDir } from './core.js';
 import { createStage, loopColor } from './stage.js';
 import { hubPlan, hubSpot, segLen } from './hub.js';
 import { readQuote, QN, QU } from './quote.js';
@@ -6,6 +6,7 @@ import { readPhoto, fromCanvas } from './photo.js';
 import { readHand, spin, turnCell, handPlan, guess, ratio, toMm } from './hand.js';
 import { drawing, toDxf } from './cad.js';
 import { link, linkReady, linked, works, send, tell as wake, host, locked as shut, login, photoOf } from './link.js';
+import { inLink, decode } from './share.js';
 import { openCad, findRooms, shell, openings, readSizes, sketch, wallSegs } from './plan.js';
 
 const $ = id => document.getElementById(id), KEY = 'sro-site-v1';
@@ -881,4 +882,13 @@ async function start(d){
 }
 window.__sim = { stage, frame, faults, bestPlan, tally, score, using, finishDrill, pull, turnAt, turnPlan, get tool(){ return tool; }, get held(){ return held; }, get sel(){ return sel; }, get room(){ return room; }, get L(){ return L; }, get grid(){ return grid; }, enter, setStep, take, layHouse, skipOf, want, sumOf, houseRank, get hist(){ return hist; }, get auto(){ return auto; }, get S(){ return S; } }; // 확인용
 const run = d => start(d || {}).catch(e => { home(); msg('현장을 못 열었어요. 새로 고침해 주세요. '+e.message); });
+function given(r, q){ // 링크에 담긴 배관 그대로 다 깐 방. 방에 안 맞으면 null
+  const g = gridOf(r.poly), T = termSpot(g, q.dev); if (!T) return null; const low = [T, ...autoLower(g, [T])], warm = cellsOf(T), can = new Set([...occ(low).keys()]); warm.forEach(k => can.delete(k)); if (!q.loops.length || q.loops.flat().some(c => !can.has(key(...c))) || checkWire(g, can, { ...q.dev, t:'water', term:T }, 'water', q.loops, warm).hard) return null;
+  const dir = dirOf(r); return { ...blank(), ins:allIns(r, dir), dir, dev:{ water:q.dev, elec:null }, low, loops:q.loops.map(nodes => ({ t:'water', nodes, closed:true })), up:autoUpper(g, low, []), rec:[...UPON] }; }
+// 주소에 현장이 들어 있으면 처음 화면을 거치지 않고 바로 연다. 전에 이 링크로 깔던 것이 있으면 그대로 이어 간다
+async function fromLink(){ const h = inLink(location.hash); if (!h) return; let o = null; try { o = await decode(h); } catch (e) { console.warn(e); } while (!ready || busy || auto) await wait(80); if (!o) { home(); return void msg('링크가 끝까지 안 들어왔어요. 링크를 다시 눌러 주세요.'); }
+  const J2 = JSON.stringify, of = n => S.rooms.filter(q => q.plan === n), same = L => L.length === o.rooms.length && o.rooms.every(q => L.some(r => J2(r.poly) === J2(q.poly))); let n = o.name; for (let k = 2; of(n).length && !same(of(n)); k++) n = `${o.name} (${k})`; const kept = of(n).some(usedR); let put = 0;
+  const r = await form(async () => { preview(null, null, o.rooms.map(q => q.poly)); await stepTo(o.rooms.length > 1 ? `방 ${o.rooms.length}개를 세우고 있어요` : '방을 세우고 있어요', 50); if (of(n).length) return of(n)[0]; const id = 's'+Date.now().toString(36); if (o.sh) (S.plans ||= {})[id] = o.sh; const R = o.rooms.map(q => add(q.name, q.poly, 'own', { open:q.open, plan:n, ...(o.sh ? { sh:id } : {}) })); for (const q of o.pipes) { const l = given(R[q.room], q); if (l) { R[q.room].L = l; put++; } } return R[o.pipes[0]?.room || 0]; });
+  if (!r) return; if (kept) say('전에 하던 그대로 열었어요. 이어서 하면 돼요.'); else if (put && put === o.pipes.length) say(`온수 ${o.pipes.reduce((k, q) => k+q.loops.length, 0)}라인으로 다 깔아 뒀어요. 왼쪽 단계를 눌러 바꿔 보세요.`); else if (o.go) await layHouse(); else say('받은 현장을 열었어요. 파란 전체 추천을 누르면 다 깔려요.'); }
+addEventListener('hashchange', fromLink); fromLink();
 self.claude?.hot?.ready ? self.claude.hot.ready(run) : run(self.claude?.hot?.data);
