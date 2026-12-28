@@ -3,7 +3,7 @@ import { readSizes } from './plan.js';
 import { ROLLS } from './core.js';
 
 export const QN = { low:'차콜 하판', up:'차콜 상판', ins:'단열 시트', water:'온수 배관', elec:'전열선', tlow:'터미널 하판', tup:'터미널 상판', dwater:'분배기', delec:'온도조절기', boiler:'에스로 보일러', etc:'시공비와 그 밖의 비용' };
-export const QU = { low:['박스', '장'], up:['박스', '장'], ins:['m', '롤'], water:['m', ...ROLLS.water.map(String)], elec:['m', ...ROLLS.elec.map(String)], tlow:['장'], tup:['장'], dwater:['개'], delec:['개'], boiler:['대'], etc:[''] };
+export const QU = { low:['박스', '장'], up:['박스', '장'], ins:['헤베', 'm', '롤'], water:['m', ...ROLLS.water.map(String)], elec:['m', ...ROLLS.elec.map(String)], tlow:['장'], tup:['장'], dwater:['개'], delec:['개'], boiler:['대'], etc:[''] };
 const BOX = { low:9, up:36 }, M2 = { low:.606*.303, up:.303*.303 }, WIRE = k => k === 'water' || k === 'elec';
 const WORDS = [['tlow', '(?:터미널|분배기)\\s*(?:용\\s*)?하판'], ['tup', '(?:터미널|분배기)\\s*(?:용\\s*)?상판'], ['etc', '시공|인건비|노무비?|설치|운반|배송|운임|택배|철거|출장|잡비|부자재|기타|폐기물|본드|테이프'], ['low', '하판|하부\\s*판'], ['up', '상판|상부\\s*판'], ['ins', '단열\\s*(?:시트|재|지|필름)|은박\\s*(?:시트|지)?|열반사\\S*|시트'], ['elec', '전열\\s*선|발열\\s*선|열선|히팅\\s*케이블|전기\\s*선'], ['delec', '(?:온도\\s*)?조절기|컨트롤러'], ['boiler', '보일러'], ['dwater', '분배기'], ['water', '온수\\s*(?:배관|선|관|파이프|호스)|배관|파이프|엑셀|호스']];
 const KEY = new RegExp(WORDS.map(([, r]) => `(${r})`).join('|'), 'g');
@@ -38,7 +38,7 @@ function item(k, seg){ // 자재 한 가지의 수량과 가격
   if (q == null && p == null && t == null) return null;
   if (!u && pu) u = pu;
   if (M2[k]) { if (u === '㎡' || u === '평') { const f = (u === '평' ? 3.3058 : 1)/M2[k]; note.push(`${q}${u}를 장수로 바꿨어요`); if (q != null) q = Math.ceil(q*f); if (p != null && (!pu || pu === u)) { p /= f; pu = null; } u = '장'; } if (pu === '장' && u === '박스') { p *= BOX[k]; note.push('1장 값을 1박스 값으로 바꿨어요'); } else if (pu === '박스' && u === '장') { p /= BOX[k]; note.push('1박스 값을 1장 값으로 바꿨어요'); } if (u === '개') u = '장'; if (u !== '박스' && u !== '장') { if (q != null) note.push('단위가 없어서 박스로 봤어요'); u = '박스'; } }
-  else if (k === 'ins') { if (u === '㎡') { u = 'm'; note.push('㎡를 폭 1m 기준으로 m로 봤어요'); } if (u !== '롤') u = 'm'; }
+  else if (k === 'ins') { if (u === '평') { note.push(`${q ?? 1}평을 헤베로 바꿨어요`); if (q != null) q = Math.round(q*33.058)/10; if (p != null && (!pu || pu === '평')) p /= 3.3058; u = '㎡'; } u = u === '㎡' ? '헤베' : u === '롤' ? u : 'm'; }
   else if (WIRE(k)) { if (u === '롤' || spec) { if (pu === 'm' && spec && p != null) p *= spec; if (!spec) { u = '?'; } else if (ROLLS[k].includes(spec)) u = String(spec); else { note.push(`${spec}m 롤은 앱에 없어서 m로 바꿨어요`); if (q != null) q *= spec; if (p != null) p /= spec; u = 'm'; } } else u = 'm'; }
   else u = QU[k][0];
   if (p == null && t != null && q) p = t/q; if (t != null && q && p != null && Math.abs(t-p*q) > Math.max(q, t*.005)) note.push(`적힌 금액은 ${t.toLocaleString('ko-KR')}원이에요. 곱한 값과 달라요`);
