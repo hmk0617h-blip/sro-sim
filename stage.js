@@ -5,11 +5,13 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { P, key, occ, zone, runs, inPoly, exits, terminalOf, breaks } from './core.js';
+import { H, UPH, tx, setWalls, walls, charMat, pipeMat as pipeSkin, sheetMat, woodMat, concMat, wallMat } from './real.js';
 
 const M = v => v/1000, C = M(P), Y0 = .002; // 하판 바닥 높이(단열 시트 2mm 위)
-const TOP = Y0+.02, WALL = 2.3, LOWWALL = .36;
+let EL = false, TOP = Y0+H.water; const under = t => t === 'elec' ? .0036 : .0051; // 전열선 판은 20mm, 온수 판은 24.5mm. under: 홈 바닥 높이
+const WALL = 2.3, LOWWALL = .36;
 export const LOOPS = ['#ff5c5c','#4dabf7','#51cf66','#e599f7','#3bc9db','#ffd43b','#f783ac','#a9e34b'];
-const WIRE = '#ee6f22', PIPE = '#f1f1ec';
+const WIRE = '#e25414', PIPE = '#e3e2dc';
 const ELEC = ['#ff7a1a','#ffb13d','#ff5a36','#ffd08a'];
 export const loopColor = (l, n) => (l.t === 'elec' ? ELEC : LOOPS)[(l.ln ? l.ln-1 : n) % (l.t === 'elec' ? ELEC : LOOPS).length];
 const rnd = (i, j) => { const s = Math.sin(i*127.1+j*311.7)*43758.5; return s-Math.floor(s); };
@@ -61,20 +63,20 @@ function ringSide(prof, a0, a1, seg, cx, cz, col){ const P = [], N = [], K = [],
     for (let i = 0; i < seg; i++) { const A = a0+(a1-a0)*i/seg, B = a0+(a1-a0)*(i+1)/seg, v = (r, y, a) => { P.push(cx+Math.cos(a)*r, y, cz+Math.sin(a)*r); N.push(Math.cos(a)*nr, ny, Math.sin(a)*nr); const c = col ? col(y, ny) : ny > .9 ? new THREE.Color('#fff') : shade(y); K.push(c.r, c.g, c.b); U.push((cx+Math.cos(a)*r)/C+.5, (cz+Math.sin(a)*r)/C+.5); }; v(r0, y0, A); v(r1, y1, A); v(r1, y1, B); v(r0, y0, A); v(r1, y1, B); v(r0, y0, B); } }
   if (!col) for (const [a, sg] of [[a0, 1],[a1, -1]]) for (const [r, y0, y1] of [[prof[1][0], .001, prof[3][1]],[prof[5][0], prof[4][1], prof.at(-1)[1]]]) { const nx = Math.sin(a)*sg, nz = -Math.cos(a)*sg, q = [[0, y0],[r, y0],[r, y1],[0, y1]], o = sg > 0 ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3]; for (const k of o) { const [b, y] = q[k], c = shade(y*.8); P.push(cx+Math.cos(a)*b, y, cz+Math.sin(a)*b); N.push(nx, 0, nz); K.push(c.r, c.g, c.b); U.push(.5, .5); } } // 판 가장자리의 평평한 옆면
   const g = new THREE.BufferGeometry(); for (const [n, a, d] of [['position', P, 3],['normal', N, 3],['color', K, 3],['uv', U, 2]]) g.setAttribute(n, new THREE.Float32BufferAttribute(a, d)); return g; }
-const DOME = [[.0692,.001],[.0676,.004],[.0676,.0158],[.0668,.0167],[.0652,.0167],[.0650,.0190],[.0640,.0200],[.0001,.0200]]; // 배관을 잡아 주는 벽, 상판이 얹히는 턱, 윗면
+const LOWER = { water:{ h:.0245, a:.0081, f:.0051 }, elec:{ h:.0200, a:.0062, f:.0039 } }, domeOf = ({ h, a, f }) => { const r = C/2-a, l = h-UPH; return [[r, f],[r, f+.0002],[r, l-.0004],[r-.0004, l],[.0655, l],[.0655, h-.0007],[.0648, h],[.0001, h]]; }; // 배관을 잡아 주는 벽, 상판이 얹히는 턱, 윗면
 const DOMET = [[.0692,.001],[.0676,.004],[.0676,.0148],[.0668,.0155],[.0560,.0155],[.0557,.0192],[.0548,.0201],[.0001,.0201]]; // 터미널은 턱이 더 넓다
-const HOLD = .0846; // 배관이 돌아 나가는 홈의 바깥 벽
-function wedge(){ // 홈 사이 세모 받침: 두 곧은 홈과 둥근 홈이 만나 생기는 자리. 상판 나사가 여기에 박힌다
-  const h = C/2, a = .0088, x1 = h-Math.sqrt(HOLD*HOLD-(h-a)**2), s = new THREE.Shape(); s.moveTo(a, -a); s.lineTo(x1, -a); const t0 = Math.atan2(a-h, x1-h), t1 = Math.atan2(x1-h, a-h)-Math.PI*2; for (let i = 1; i < 4; i++) { const t = t0+((t1+Math.PI*2)-t0)*i/4; s.lineTo(h+Math.cos(t)*HOLD, -(h+Math.sin(t)*HOLD)); } s.lineTo(a, -x1); s.closePath();
-  return paint(extrude(s, .001, .0155, 3), (y, n) => n > .5 ? '#a9aaa6' : y > .008 ? '#6a6b68' : '#2c2d2b'); }
-function lowerCell(seg = 8){ const parts = [], h = C/2, q = Math.PI/2;
-  for (let k = 0; k < 4; k++) { const sx = k === 0 || k === 3 ? -1 : 1, sz = k < 2 ? -1 : 1, a = [0, q, 2*q, 3*q][k]; parts.push(ringSide(DOME, a, a+q, seg, sx*h, sz*h)); const w = wedge(); w.rotateY(k*q); const u = w.attributes.uv, p = w.attributes.position; for (let i = 0; i < u.count; i++) u.setXY(i, p.getX(i)/C+.5, p.getZ(i)/C+.5); parts.push(w); }
-  const base = new THREE.BoxGeometry(C-.0002, .001, C-.0002); base.translate(0, .0005, 0); parts.push(paint(base, () => '#3b3c39')); return mergeGeometries(parts); }
+ // 배관이 돌아 나가는 홈의 바깥 벽
+function wedge(o){ // 홈 사이 세모 받침: 두 곧은 홈과 둥근 홈이 만나 생기는 자리. 상판 나사가 여기에 박힌다
+  const h = C/2, a = o.a, HOLD = h+a, x1 = h-Math.sqrt(HOLD*HOLD-(h-a)**2), s = new THREE.Shape(); s.moveTo(a, -a); s.lineTo(x1, -a); const t0 = Math.atan2(a-h, x1-h), t1 = Math.atan2(x1-h, a-h)-Math.PI*2; for (let i = 1; i < 4; i++) { const t = t0+((t1+Math.PI*2)-t0)*i/4; s.lineTo(h+Math.cos(t)*HOLD, -(h+Math.sin(t)*HOLD)); } s.lineTo(a, -x1); s.closePath();
+  return paint(extrude(s, .001, o.h-UPH-.001, 5), (y, n) => n > .5 ? '#a9aaa6' : y > .008 ? '#6a6b68' : '#2c2d2b'); }
+function lowerCell(seg = 8, o = LOWER.water){ const DOME = domeOf(o), parts = [], h = C/2, q = Math.PI/2;
+  for (let k = 0; k < 4; k++) { const sx = k === 0 || k === 3 ? -1 : 1, sz = k < 2 ? -1 : 1, a = [0, q, 2*q, 3*q][k]; parts.push(ringSide(DOME, a, a+q, seg, sx*h, sz*h)); const w = wedge(o); w.rotateY(k*q); const u = w.attributes.uv, p = w.attributes.position; for (let i = 0; i < u.count; i++) u.setXY(i, p.getX(i)/C+.5, p.getZ(i)/C+.5); parts.push(w); }
+  const base = new THREE.BoxGeometry(C, o.f, C); base.translate(0, o.f/2, 0); parts.push(paint(base, () => '#3b3c39')); return mergeGeometries(parts); }
 function upperCell(){ // 돌기가 빠져나오는 둥근 구멍이 뚫린 얇은 판
-  const h = C/2-.0002, r = .0660, s = new THREE.Shape(), q = Math.PI/2;
+  const h = C/2-.0002, r = .0662, s = new THREE.Shape(), q = Math.PI/2;
   s.moveTo(-h+r, -h); s.lineTo(h-r, -h); s.absarc(h, -h, r, Math.PI, q, true); s.lineTo(h, h-r); s.absarc(h, h, r, 3*q, Math.PI, true);
   s.lineTo(-h+r, h); s.absarc(-h, h, r, 0, -q, true); s.lineTo(-h, -h+r); s.absarc(-h, -h, r, q, 0, true);
-  return paint(extrude(s, .0168, .0033, 10), (y, n) => n > .5 ? '#ffffff' : '#3a3a39');
+  return paint(extrude(s, H.water-UPH, UPH, 12), (y, n) => n > .5 ? '#ffffff' : '#3a3a39');
 }
 const LOCK = (() => { const s = new THREE.Shape(), w = .031, d = .0042; s.moveTo(-w, -d); s.lineTo(-w+.004, 0); s.lineTo(-w, d); s.lineTo(w, d); s.lineTo(w-.004, 0); s.lineTo(w, -d); s.closePath(); return extrude(s, 0, .0004); })(); // 하판끼리 맞물리는 나비 모양 이음쇠
 // 터미널 판(홈페이지 도면): 가운데가 비어 관이 모이고, 네 귀퉁이와 긴 변 가운데만 돌기가 있다. 긴 쪽이 x
@@ -98,7 +100,7 @@ function termUpper(){ const h = C-.0004, r = .0568, s = new THREE.Shape(), q = M
 function lanePath(n, s0){ const l = (n-4.5)*LANE, sg = Math.sign(l), out = [[s0, l]], r = C/2;
   if (n === 4 || n === 5) { const a = 3.05*C, b = 4*C; for (let t = 0; t <= 12; t++) { const e = t/12, m = e*e*(3-2*e); out.push([a+(b-a)*e, l+(sg*C/2-l)*m]); } return out; }
   const D = ((n < 4 ? n : 9-n)+.5)*C, q = Math.max(.034, Math.min(r, D-s0)); for (let t = 0; t <= 8; t++) { const a = t/8*Math.PI/2; out.push([D-q+q*Math.sin(a), l+sg*q*(1-Math.cos(a))]); } out.push([D, sg*C*1.001]); return out; }
-export function tube(pts, r, col, seg = 8){ // 바닥에 누운 관
+export function tube(pts, r, col, seg = 12){ // 바닥에 누운 관
   const n = pts.length, pos = [], nor = [], uv = [], cc = [], idx = [], c = new THREE.Color(col); let len = 0;
   for (let i = 0; i < n; i++) { const a = pts[Math.max(0, i-1)], b = pts[Math.min(n-1, i+1)]; let dx = b[0]-a[0], dz = b[2]-a[2]; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
     if (i) len += Math.hypot(pts[i][0]-pts[i-1][0], pts[i][2]-pts[i-1][2]);
@@ -138,19 +140,18 @@ export function createStage(canvas, onFrame){
     m.onBeforeCompile = s => { s.uniforms.uPhase = phase; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform vec2 uPhase;').replace('#include <uv_vertex>', `#include <uv_vertex>
       { vec2 cu = uv;\n${solid ? '' : `#ifdef USE_INSTANCING\ncu += floor(instanceMatrix[3].xz*${SC}-uPhase+.001);\n#endif\n`}cu /= ${NA}.; vMapUv = cu; vBumpMapUv = cu; vRoughnessMapUv = cu; }`); }; m.customProgramCacheKey = () => 'plate'+!!solid; return m; }
   const mat = {
-    low:plateMat(T.low), up:plateMat(T.up), tlow:plateMat(T.tlow, true),
-    term:new THREE.MeshStandardMaterial({ map:T.term(), vertexColors:true, roughness:.58, metalness:.04 }),
-    pipe:new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.35, emissive:'#ffffff', emissiveMap:T.flow(), emissiveIntensity:0 }),
-    ins:new THREE.MeshStandardMaterial({ map:T.ins(), roughness:.34, metalness:.5, side:THREE.DoubleSide }), tape:new THREE.MeshStandardMaterial({ color:'#eef0f1', roughness:.16, metalness:.75 }), foamed:new THREE.MeshStandardMaterial({ color:'#e8e9e7', roughness:.95 }), rollEnd:new THREE.MeshStandardMaterial({ map:T.roll(), roughness:.9 }),
+    low:charMat(tx, tx.low), lowE:charMat(tx, tx.lowE), up:charMat(tx, tx.up), tlow:charMat(tx), term:charMat(tx),
+    pipe:pipeSkin(new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.27, emissive:'#ffffff', emissiveMap:T.flow(), emissiveIntensity:0 })),
+    ins:sheetMat(tx), tape:new THREE.MeshStandardMaterial({ color:'#eef0f1', roughness:.16, metalness:.75 }), foamed:new THREE.MeshStandardMaterial({ color:'#e8e9e7', roughness:.95 }), rollEnd:new THREE.MeshStandardMaterial({ map:T.roll(), roughness:.9 }),
     foam:new THREE.MeshStandardMaterial({ color:'#f59ab2', roughness:1 }),
     spot:new THREE.MeshBasicMaterial({ color:'#ffc4d2', transparent:true, opacity:.9, side:THREE.DoubleSide }),
-    wood:new THREE.MeshStandardMaterial({ map:T.wood(), roughness:.5, side:THREE.DoubleSide }),
-    conc:new THREE.MeshStandardMaterial({ map:T.concrete(), roughness:.95, side:THREE.DoubleSide }),
-    wall:new THREE.MeshStandardMaterial({ color:'#ece8df', roughness:.9 }), cap:new THREE.MeshStandardMaterial({ color:'#2a2825', roughness:.9 }),
-    leaf:new THREE.MeshStandardMaterial({ color:'#a9744f', roughness:.5 }), step:new THREE.MeshStandardMaterial({ color:'#b9b5ad', roughness:.85 }), pane:new THREE.MeshStandardMaterial({ color:'#cfe6f1', roughness:.12 }),
+    wood:woodMat(tx),
+    conc:concMat(tx),
+    wall:wallMat({ color:'#f1ede5', roughness:.9 }), cap:new THREE.MeshStandardMaterial({ color:'#2a2825', roughness:.9 }),
+    leaf:new THREE.MeshStandardMaterial({ color:'#a9744f', roughness:.5 }), step:new THREE.MeshStandardMaterial({ color:'#b9b5ad', roughness:.85 }), pane:new THREE.MeshStandardMaterial({ color:'#c9dbe6', emissive:'#cfe0ea', emissiveIntensity:.6, roughness:.12 }),
     skirt:new THREE.MeshStandardMaterial({ color:'#26201d', roughness:.6 }), wood2:new THREE.MeshStandardMaterial({ color:'#6b3f26', roughness:.55 }), frame:new THREE.MeshStandardMaterial({ color:'#f3f3f1', roughness:.4 }),
-    glass:new THREE.MeshStandardMaterial({ color:'#b9dcec', transparent:true, opacity:.3, roughness:.05 }),
-    chrome:new THREE.MeshStandardMaterial({ color:'#e6e9ea', metalness:1, roughness:.12 }), brass:new THREE.MeshStandardMaterial({ color:'#c99a45', metalness:.95, roughness:.28 }), cream:new THREE.MeshStandardMaterial({ color:'#e9e6d8', roughness:.5 }), tag:new THREE.MeshStandardMaterial({ color:'#ffe62e', roughness:.6 }), lock:new THREE.MeshStandardMaterial({ color:'#2b2c2a', roughness:.7 }),
+    glass:new THREE.MeshStandardMaterial({ color:'#c9dbe6', emissive:'#cfe0ea', emissiveIntensity:.75, transparent:true, opacity:.9, roughness:.08 }),
+    chrome:new THREE.MeshStandardMaterial({ color:'#e6e9ea', metalness:1, roughness:.12 }), brass:new THREE.MeshStandardMaterial({ color:'#c99a45', metalness:.95, roughness:.28 }), cream:new THREE.MeshStandardMaterial({ color:'#e9e6d8', roughness:.5 }), tag:new THREE.MeshStandardMaterial({ color:'#ffe62e', roughness:.6 }), lock:new THREE.MeshStandardMaterial({ color:'#1b1b1a', roughness:.8 }),
     steel:new THREE.MeshStandardMaterial({ color:'#8d9194', roughness:.55, metalness:.35 }),
     white:new THREE.MeshStandardMaterial({ color:'#f4f4f2', roughness:.4 }), tube:new THREE.MeshPhysicalMaterial({ color:'#f1f2ee', roughness:.38, clearcoat:.35, clearcoatRoughness:.35 }), wire:new THREE.MeshStandardMaterial({ color:WIRE, roughness:.42 }), cord:new THREE.MeshStandardMaterial({ color:'#151515', roughness:.5 }),
   };
@@ -159,9 +160,11 @@ export function createStage(canvas, onFrame){
   mat.puddle = new THREE.MeshBasicMaterial({ color:'#3dbcf6', transparent:true, opacity:.62, depthWrite:false, toneMapped:false, side:THREE.DoubleSide }); mat.drop = new THREE.MeshBasicMaterial({ color:'#7fd8ff', transparent:true, toneMapped:false });
   mat.bang = new THREE.SpriteMaterial({ map:tex(128, (x, n) => { x.clearRect(0, 0, n, n); x.fillStyle = '#fff'; x.beginPath(); x.arc(64, 64, 62, 0, 7); x.fill(); x.fillStyle = '#e5251b'; x.beginPath(); x.arc(64, 64, 54, 0, 7); x.fill(); x.fillStyle = '#fff'; x.beginPath(); x.roundRect(55, 26, 18, 48, 9); x.fill(); x.beginPath(); x.arc(64, 92, 10, 0, 7); x.fill(); }), depthTest:false, transparent:true, toneMapped:false });
   mat.fat = new THREE.MeshBasicMaterial({ vertexColors:true, toneMapped:false });
-  mat.termG = mat.term.clone(); for (const k of ['low','up','tlow']) { const m = mat[k+'G'] = mat[k].clone(); m.onBeforeCompile = mat[k].onBeforeCompile; m.customProgramCacheKey = mat[k].customProgramCacheKey; } for (const m of [mat.lowG, mat.upG, mat.tlowG, mat.termG]) { m.transparent = true; m.opacity = .82; }
-  mat.lineLow = new THREE.LineBasicMaterial({ color:'#0b0c0a', transparent:true, opacity:.9 }); mat.lineUp = new THREE.LineBasicMaterial({ color:'#0c0c0c', transparent:true, opacity:.8 });
-  const geo = { low:lowerCell(), lowS:lowerCell(5), up:upperCell(), tlow:termLower(), tup:termUpper(), lock:LOCK };
+  for (const k of ['low','lowE','up','tlow','term']) { const m = mat[k+'G'] = mat[k].clone(); m.onBeforeCompile = mat[k].onBeforeCompile; m.customProgramCacheKey = mat[k].customProgramCacheKey; } for (const m of [mat.lowG, mat.lowEG, mat.upG, mat.tlowG, mat.termG]) { m.transparent = true; m.opacity = .82; }
+  mat.lineLow = new THREE.LineBasicMaterial({ color:'#0b0c0a', transparent:true, opacity:.3 }); mat.lineUp = new THREE.LineBasicMaterial({ color:'#0c0c0c', transparent:true, opacity:.25 });
+  const tall = g => { g.scale(1, H.water/.0201, 1); return g; }, geo = { low:lowerCell(9), lowS:lowerCell(5), lowE:lowerCell(9, LOWER.elec), lowES:lowerCell(5, LOWER.elec), up:upperCell(), tlow:tall(termLower()), tup:tall(termUpper()), lock:LOCK, key:(() => { const g = LOCK.clone().scale(.965, 1, .8); return g; })() };
+  mat.key = charMat(tx, null, { vertexColors:false, tint:.8 });
+  mat.seam = new THREE.MeshBasicMaterial({ color:'#070707', transparent:true, opacity:.8 });
 
   const world = new THREE.Group(), house = new THREE.Group(), own = new THREE.Group(), insp = new THREE.Group(); scene.add(world, insp); world.add(house, own); insp.visible = false;
   const L = {}; for (const n of ['base','ins','gap','low','bond','pipe','trk','up','fin','heat','dev','flow','hint','num','ghost','mark','turn','sel']) { L[n] = new THREE.Group(); world.add(L[n]); }
@@ -214,7 +217,7 @@ export function createStage(canvas, onFrame){
   function tagAll(){ wipe(tags); if (pose !== 'all') return; for (const n of names) if (picks.has(n.id) && !laid.has(n.id)) { const o = flat(n.poly, .03, mat.pick); o.receiveShadow = false; o.renderOrder = 4; tags.add(o); } const h = Math.min(1.1, Math.max(.3, seen().s*.024))*(cam.aspect < 1 ? 1.7 : 1); for (const n of names) { const s = label(n.skip ? n.name+' 뺌' : picks.has(n.id) ? '✓ '+n.name : n.name, { bg:n.skip ? '#8a8d92' : picks.has(n.id) ? '#d6336c' : '#17181a', h }); s.position.set(M(n.at[0]), .9, M(n.at[1])); tags.add(s); } }
   function sunRoom(){ const b = seen(); sun.position.set(b.cx+4, 9, b.cz-6); sun.target.position.set(b.cx, 0, b.cz); const q = b.s*.75+1; Object.assign(sun.shadow.camera, { left:-q, right:q, top:q, bottom:-q, near:Math.min(1, 6-q), far:Math.max(24, 16+q) }); sun.shadow.camera.updateProjectionMatrix(); }
   const shapeOf = p => { const s = new THREE.Shape(); p.forEach((q, i) => i ? s.lineTo(M(q[0]), -M(q[1])) : s.moveTo(M(q[0]), -M(q[1]))); return s; };
-  function flat(p, y, m, rep){ const g = new THREE.ShapeGeometry(shapeOf(p)); g.rotateX(-Math.PI/2); if (rep) { const u = g.attributes.uv, q = g.attributes.position; for (let i = 0; i < u.count; i++) u.setXY(i, q.getX(i)/rep, q.getZ(i)/rep); } const o = new THREE.Mesh(g, m); o.position.y = y; o.receiveShadow = true; return o; }
+  function flat(p, y, m, rep){ const g = new THREE.ShapeGeometry(shapeOf(p)); g.rotateX(-Math.PI/2); if (rep) { const u = g.attributes.uv, q = g.attributes.position; for (let i = 0; i < u.count; i++) u.setXY(i, q.getX(i)/rep, -q.getZ(i)/rep); } const o = new THREE.Mesh(g, m); o.position.y = y; o.receiveShadow = true; return o; }
 
   // ── 다른 방에 깔아 둔 것: 지금 방과 똑같이 한 번 그려 두고, 바뀐 방만 다시 그린다 ──
   const mates = new THREE.Group(), kept = new Map(), PART = ['ins','gap','low','bond','pipe','trk','up','fin','dev','flow','hint','num']; world.add(mates); let cheap = false;
@@ -222,7 +225,7 @@ export function createStage(canvas, onFrame){
   const phased = (m, ph) => { const c = m.clone(); c.onBeforeCompile = s => { m.onBeforeCompile(s); s.uniforms.uPhase = ph; }; c.customProgramCacheKey = m.customProgramCacheKey; return c; };
   function drawMate(n){ const was = { room, grid, st, sheet, fat, lines, joint, low:mat.low, up:mat.up }, mine = {}, g = new THREE.Group(), own = {}; for (const k of PART) { mine[k] = L[k]; g.add(own[k] = L[k] = new THREE.Group()); }
     try { room = { id:n.id, poly:n.poly, box:boxOf(n.poly) }; grid = n.grid; sheet = n.sheet; fat = false; cheap = true; const ph = { value:new THREE.Vector2(M(grid.ox)/C, M(grid.oy)/C) }; mat.low = phased(was.low, ph); mat.up = phased(was.up, ph); draw(n.L, { real:!hue || !(n.L.hub || n.L.loops.some(l => l.ln)), only:true, ln:hue > 0 ? hue : 0 }); own.mats = [mat.low, mat.up]; }
-    finally { ({ room, grid, st, sheet, fat, lines, joint } = was); mat.low = was.low; mat.up = was.up; Object.assign(L, mine); cheap = false; }
+    finally { ({ room, grid, st, sheet, fat, lines, joint } = was); mat.low = was.low; mat.up = was.up; Object.assign(L, mine); cheap = false; if (st) setTall(st); }
     for (const k of ['ins','low','bond','pipe','trk','up','dev']) own[k].traverse(o => { if (k !== 'dev') o.castShadow = false; if (o.isMesh || o.isLine) o.frustumCulled = true; }); own.dev.traverse(o => { if (o.isSprite) o.visible = false; }); own.lid = n.L.up.length > 0; return { g, own }; }
   let hue = 0, mateList = []; // 배선을 볼 때는 다른 방까지 라인 색이 이어진다
   function setMates(list){ mateList = list; const want = new Set(); for (const n of list) { if (n.id === room.id || !n.L) continue; want.add(n.id); const k = JSON.stringify([n.poly, n.sheet, n.L, (n.L.hub || n.L.loops.some(l => l.ln)) && hue], (q, v) => q[0] === '_' ? undefined : v), h = kept.get(n.id); if (h?.k === k) continue; if (h) dropMate(n.id); const o = drawMate(n); mates.add(o.g); kept.set(n.id, { k, ...o }); } for (const id of [...kept.keys()]) if (!want.has(id)) dropMate(id); }
@@ -231,7 +234,7 @@ export function createStage(canvas, onFrame){
 
   function setRoom(r, g, sh, list = []){
     room = r; grid = g; names = list; const hs = r.src === 'house'; house.visible = hs; own.visible = top.visible = !hs; if (patch) { wipe(patch); world.remove(patch); patch = null; } if (hs) { wipe(own); wipe(top); shellNow = null; } else if (sh) { const k = JSON.stringify(sh); if (k !== shellNow) { buildShell(sh); shellNow = k; } patch = patches(); patch.scale.y = own.scale.y; world.add(patch); } else buildOwn(); lowTop();
-    wipe(L.base); L.base.add(flat(r.poly, 0, mat.conc, 2));
+    wipe(L.base); setWalls(r.poly); L.base.add(flat(r.poly, 0, mat.conc, 2.4));
     const e = new THREE.BufferGeometry().setFromPoints([...r.poly, r.poly[0]].map(p => new THREE.Vector3(M(p[0]), .004, M(p[1])))); L.base.add(new THREE.Line(e, new THREE.LineBasicMaterial({ color:'#ff5d86' })));
     r.box = boxOf(r.poly); setMates(list);
     sunRoom(); phase.value.set(M(g.ox)/C, M(g.oy)/C);
@@ -241,45 +244,47 @@ export function createStage(canvas, onFrame){
   // ── 깔린 것 그리기 ──
   const mx = new THREE.Matrix4(), rq = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), v3 = new THREE.Vector3(), col = new THREE.Color();
   function cellsMesh(list, kind, m, full){
-    const n = list.reduce((s, p) => s+p[2]*p[3], 0), o = new THREE.InstancedMesh(geo[kind === 'low' && (cheap || n > 700) ? 'lowS' : kind], m, n); let k = 0;
-    for (const p of list) { const b = .84+.16*rnd(p[0], p[1]); col.setScalar(b);
-      for (let j = p[1]; j < p[1]+p[3]; j++) for (let i = p[0]; i < p[0]+p[2]; i++) { mx.makeTranslation(M(grid.cx(i)), Y0, M(grid.cy(j))); o.setMatrixAt(k, mx); o.setColorAt(k++, col); } }
+    const n = list.reduce((s, p) => s+p[2]*p[3], 0), o = new THREE.InstancedMesh(geo[kind === 'low' ? (EL ? 'lowE' : 'low')+(cheap || n > 700 ? 'S' : '') : kind], m, n), y = kind === 'up' ? TOP-H.water : Y0; let k = 0;
+    for (const p of list) { col.setRGB(.88+.24*rnd(p[0], p[1]), p[3] > p[2] || (kind === 'up' && rnd(p[1], p[0]) > .5) ? 1 : 0, rnd(p[0]+7, p[1]+(kind === 'up' ? 31 : 3)));
+      for (let j = p[1]; j < p[1]+p[3]; j++) for (let i = p[0]; i < p[0]+p[2]; i++) { mx.makeTranslation(M(grid.cx(i)), y, M(grid.cy(j))); o.setMatrixAt(k, mx); o.setColorAt(k++, col); } }
     o.castShadow = o.receiveShadow = true; o.frustumCulled = false; return o;
   }
   function locks(g, list){ const at = []; for (const [i, j, w, h] of list) { if (Math.max(w, h) < 4 && w*h < 4) continue; const x0 = M(grid.ox)+i*C, z0 = M(grid.oy)+j*C; for (const [a, b, r] of [[w/2, 0, 0],[w/2, h, 0],[0, h/2, 1],[w, h/2, 1]]) if (Number.isInteger(r ? b : a) && (r ? h : w) > 1) at.push([x0+a*C, z0+b*C, r]); } // 판 가장자리 가운데 이음쇠
-    if (!at.length) return; const o = new THREE.InstancedMesh(geo.lock, mat.lock, at.length); at.forEach(([x, z, r], k) => { rq.setFromAxisAngle(up, r*Math.PI/2); mx.compose(v3.set(x, Y0+.02, z), rq, one); o.setMatrixAt(k, mx); }); o.frustumCulled = false; o.receiveShadow = true; g.add(o); }
-  function plates(list, kind, soft){ const g = new THREE.Group(), n = list.filter(p => !p[4]); if (n.length) g.add(cellsMesh(n, kind, mat[kind+(soft ? 'G' : '')], 0)); if (kind === 'low') locks(g, n);
+    if (!at.length) return; const o = new THREE.InstancedMesh(geo.lock, mat.lock, at.length); at.forEach(([x, z, r], k) => { rq.setFromAxisAngle(up, r*Math.PI/2); mx.compose(v3.set(x, TOP+.0001, z), rq, one); o.setMatrixAt(k, mx); }); o.frustumCulled = false; o.receiveShadow = true; g.add(o); const q = new THREE.InstancedMesh(geo.key, mat.key, at.length); at.forEach(([x, z, r], k) => { rq.setFromAxisAngle(up, r*Math.PI/2); mx.compose(v3.set(x, TOP+.0004, z), rq, one); q.setMatrixAt(k, mx); }); q.frustumCulled = false; q.receiveShadow = true; g.add(q); } // 까만 틈 위에 차콜 이음쇠
+  function plates(list, kind, soft){ const g = new THREE.Group(), n = list.filter(p => !p[4]); if (n.length) g.add(cellsMesh(n, kind, mat[(kind === 'low' && EL ? 'lowE' : kind)+(soft ? 'G' : '')], 0)); if (kind === 'low') locks(g, n);
     for (const p of list) if (p[4]) { const o = new THREE.Mesh(geo['t'+kind], kind === 'low' ? mat[soft ? 'tlowG' : 'tlow'] : mat[soft ? 'termG' : 'term']); o.position.set(M(grid.ox)+(p[0]+p[2]/2)*C, Y0, M(grid.oy)+(p[1]+p[3]/2)*C); if (p[3] > p[2]) o.rotation.y = Math.PI/2; o.castShadow = o.receiveShadow = !soft; g.add(o); }
     return g; }
   function seams(list, y, m, up2){ // 판과 판 사이 금. 하판은 돌기 위에만, 상판은 돌기 사이 살에만 보인다
-    const a = [], cut = up2 ? [[.066, C-.066]] : [[0, .064],[C-.064, C]], q = .0007, seg = (x, z, dx, dz) => { for (const [s, e] of cut) a.push(x+dx*s, y, z+dz*s, x+dx*e, y, z+dz*e); };
+    const a = [], cut = up2 ? [[.066, C-.066]] : [[0, .064],[C-.064, C]], q = .0004, seg = (x, z, dx, dz) => { for (const [s, e] of cut) a.push(x+dx*s, y, z+dz*s, x+dx*e, y, z+dz*e); };
     for (const [i, j, w, h, t] of list) { const x0 = M(grid.ox)+i*C, z0 = M(grid.oy)+j*C; if (t) { const x1 = x0+w*C-q, z1 = z0+h*C-q; a.push(x0+q,y,z0+q,x1,y,z0+q, x1,y,z0+q,x1,y,z1, x1,y,z1,x0+q,y,z1, x0+q,y,z1,x0+q,y,z0+q); continue; }
       for (let k = 0; k < w; k++) { seg(x0+k*C, z0+q, 1, 0); seg(x0+k*C, z0+h*C-q, 1, 0); } for (let k = 0; k < h; k++) { seg(x0+q, z0+k*C, 0, 1); seg(x0+w*C-q, z0+k*C, 0, 1); } }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(a, 3)); const o = new THREE.LineSegments(g, m); o.frustumCulled = false; return o; }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(a, 3)); const o = new THREE.LineSegments(g, m), t = .0005, b = [], G = new THREE.Group(); for (let k = 0; k < a.length; k += 6) { const [x0, y0, z0, x1, , z1] = a.slice(k, k+6), w = Math.abs(x1-x0) > Math.abs(z1-z0) ? [0, t] : [t, 0], c = [[x0-w[0], z0-w[1]],[x1-w[0], z1-w[1]],[x1+w[0], z1+w[1]],[x0+w[0], z0+w[1]]]; for (const q of [0, 2, 1, 0, 3, 2]) b.push(c[q][0], y0, c[q][1]); }
+    const f = new THREE.BufferGeometry(); f.setAttribute('position', new THREE.Float32BufferAttribute(b, 3)); const e = new THREE.Mesh(f, mat.seam); e.frustumCulled = o.frustumCulled = false; G.add(e, o); return G; }
   function path(nodes, y){ // 꺾는 자리는 돌기를 따라 둥글게
     const out = [], n = nodes.length, r = C/2, pt = k => [M(grid.cx(nodes[k][0])), M(grid.cy(nodes[k][1]))];
     for (let k = 0; k < n; k++) { const [x, z] = pt(k);
       if (k && k < n-1) { const a = [nodes[k][0]-nodes[k-1][0], nodes[k][1]-nodes[k-1][1]], b = [nodes[k+1][0]-nodes[k][0], nodes[k+1][1]-nodes[k][1]];
         if (a[0] === b[0] && a[1] === b[1]) continue;
-        for (let t = 0; t <= 6; t++) { const q = t/6*Math.PI/2, s = 1-Math.sin(q), c = 1-Math.cos(q); out.push([x-a[0]*r*s+b[0]*r*c, y, z-a[1]*r*s+b[1]*r*c]); } continue; }
+        for (let t = 0; t <= 10; t++) { const q = t/10*Math.PI/2, s = 1-Math.sin(q), c = 1-Math.cos(q); out.push([x-a[0]*r*s+b[0]*r*c, y, z-a[1]*r*s+b[1]*r*c]); } continue; }
       out.push([x, y, z]); }
     return out; }
   const pitch = n => n > 12 ? .6/n : .05, ports = (dev, n, total) => { const tx = -dev.nz, tz = dev.nx, o = (n-(total-1)/2)*pitch(total); return [M(dev.x)+tx*o+dev.nx*.055, M(dev.z)+tz*o+dev.nz*.055]; };
 
+  function setTall(s){ const w = s.loops.some(l => l.t === 'water') || s.dev.water; EL = !w && (s.loops.some(l => l.t === 'elec') || !!s.dev.elec); TOP = Y0+(EL ? H.elec : H.water); plane.constant = -TOP; }
   function draw(state, opt = {}){
-    st = state; const g = grid;
+    st = state; setTall(state); const g = grid;
     for (const n of ['ins','gap','low','bond','pipe','trk','up','fin','dev','hint','num']) wipe(L[n]);
     for (const s of state.ins) { const c = stripPoly(s); if (c.length > 2) L.ins.add(flat(c, .0016, mat.ins, 1)); if (state.ins.includes(s-1)) for (const [a, b] of seamRuns(s)) { const t = new THREE.Mesh(new THREE.PlaneGeometry(sheet.dir ? b-a : .05, sheet.dir ? .05 : b-a).rotateX(-Math.PI/2), mat.tape), v = edgeAt(s); t.position.set(sheet.dir ? (a+b)/2 : v, .0018, sheet.dir ? v : (a+b)/2); t.receiveShadow = true; L.ins.add(t); } }
     const cov = occ(state.up), over = p => { for (let j = p[1]; j < p[1]+p[3]; j++) for (let i = p[0]; i < p[0]+p[2]; i++) if (!cov.has(key(i, j))) return false; return true; };
-    if (state.low.length) L.low.add(plates(state.low, 'low'), seams(state.low.filter(p => !p[4] || !over(p)), Y0+.0204, mat.lineLow));
-    if (state.up.length) L.up.add(plates(state.up, 'up'), seams(state.up.filter(p => !p[4]), Y0+.0206, mat.lineUp, true));
+    if (state.low.length) L.low.add(plates(state.low, 'low'), seams(state.low.filter(p => !p[4] || !over(p)), TOP+.0003, mat.lineLow));
+    if (state.up.length) L.up.add(plates(state.up, 'up'), seams(state.up.filter(p => !p[4]), TOP+.0004, mat.lineUp, true));
     const bond = new Set(state.bond), fo = [], sp = [], lump = [];
-    for (const q of g.gaps) { if (bond.has(q.k)) { fo.push(extrude(shapeOf(q.poly), .001, .017+rnd(q.i, q.j)*.005)); const cx = q.poly.reduce((s, p) => s+p[0], 0)/q.poly.length, cz = q.poly.reduce((s, p) => s+p[1], 0)/q.poly.length, w = Math.min(.03, Math.sqrt(q.area)/1000*.35); for (let t = 0; t < 3; t++) lump.push([M(cx)+(rnd(q.i+t, q.j)-.5)*.08, M(cz)+(rnd(q.i, q.j+t)-.5)*.08, w*(.5+rnd(t, q.i)*.5), q]); }
+    for (const q of g.gaps) { if (bond.has(q.k)) { fo.push(extrude(shapeOf(q.poly), .001, TOP-.005+rnd(q.i, q.j)*.005)); const cx = q.poly.reduce((s, p) => s+p[0], 0)/q.poly.length, cz = q.poly.reduce((s, p) => s+p[1], 0)/q.poly.length, w = Math.min(.03, Math.sqrt(q.area)/1000*.35); for (let t = 0; t < 3; t++) lump.push([M(cx)+(rnd(q.i+t, q.j)-.5)*.08, M(cz)+(rnd(q.i, q.j+t)-.5)*.08, w*(.5+rnd(t, q.i)*.5), q]); }
       else if (opt.gaps) { const s = new THREE.ShapeGeometry(shapeOf(q.poly)); s.rotateX(-Math.PI/2); sp.push(s); } }
     if (fo.length) { const o = new THREE.Mesh(mergeGeometries(fo), mat.foam); o.castShadow = o.receiveShadow = true; L.bond.add(o); const ok = lump.filter(l => inPoly(l[3].poly, l[0]*1000, l[1]*1000)); if (ok.length) { const b = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), mat.foam, ok.length); ok.forEach((l, i) => { mx.makeScale(l[2], l[2]*.6, l[2]); mx.setPosition(l[0], .018, l[1]); b.setMatrixAt(i, mx); }); b.frustumCulled = false; L.bond.add(b); } }
     if (sp.length) { const o = new THREE.Mesh(mergeGeometries(sp), mat.spot); o.position.y = .0034; L.gap.add(o); }
     drawPipes(opt);
-    if (state.fin) { const f = flat(room.poly, TOP+.003, mat.wood, 1.4); L.fin.add(f); }
+    if (state.fin) { const f = flat(room.poly, TOP+.007, mat.wood, 1.4); L.fin.add(f); }
     const bare = !state.fin || opt.spread; for (const n of ['low','up','pipe','trk','bond','num']) L[n].visible = n === 'num' ? !opt.sheet : bare && !opt.sheet && !(opt.wide && n === 'up') && !(opt.only && (n === 'low' || n === 'bond')); L.ins.visible = !opt.only; if (!cheap) showMates();
     drawHints(opt); wake(3);
   }
@@ -290,13 +295,13 @@ export function createStage(canvas, onFrame){
   function brass(x, y, z){ const b = new THREE.Mesh(new THREE.CylinderGeometry(.014, .014, .05, 10), mat.brass); b.position.set(x, y, z); return b; }
   const pipeMat = (c, opt) => opt.flow ? mat.clear : new THREE.MeshStandardMaterial({ color:c, roughness:.4 });
   function laneRise(d, term, lane, pt, e, col, opt, gs){ // 분배기에서 내려와 터미널 안을 지나 판 끝까지
-    const f = term[2] > term[3], u = f ? M(grid.ox+(term[0]+(d.nx < 0 ? 4 : 0))*P) : M(grid.oy+(term[1]+(d.nz < 0 ? 4 : 0))*P), v = f ? M(grid.oy+(term[1]+1)*P) : M(grid.ox+(term[0]+1)*P), rr = fat && !opt.thin ? .0084 : .0078, yy = Y0+.001+.0078, tx = -d.nz, tz = d.nx;
+    const f = term[2] > term[3], u = f ? M(grid.ox+(term[0]+(d.nx < 0 ? 4 : 0))*P) : M(grid.oy+(term[1]+(d.nz < 0 ? 4 : 0))*P), v = f ? M(grid.oy+(term[1]+1)*P) : M(grid.ox+(term[0]+1)*P), rr = fat && !opt.thin ? .0084 : .0078, yy = Y0+under('water')+.0078, tx = -d.nz, tz = d.nx;
     const X = (s, l) => f ? [u+d.nx*s, v+tz*l] : [v+tx*l, u+d.nz*s], gap = f ? Math.abs(u-M(d.x)) : Math.abs(u-M(d.z)), w = lanePath(lane, Math.max(.004, .072-gap)).map(([s, l]) => { const [a, b] = X(s, l); return [a, yy, b]; }); if (!opt.flow) gs.push(tube(w, rr, col));
-    const h = e ? .38 : .58, k = w[0], c = new THREE.CatmullRomCurve3([[pt[0], h, pt[1]],[pt[0]+(k[0]-d.nx*.02-pt[0])*.35, h*.62, pt[1]+(k[2]-d.nz*.02-pt[1])*.35],[k[0]-d.nx*.018, .07, k[2]-d.nz*.018],[k[0]-d.nx*.006, .022, k[2]-d.nz*.006],k].map(a => new THREE.Vector3(...a)));
+    const h = e ? .38 : .58, k = w[0], c = new THREE.CatmullRomCurve3([[pt[0], h, pt[1]],[pt[0]+(k[0]-d.nx*.02-pt[0])*.35, h*.62, pt[1]+(k[2]-d.nz*.02-pt[1])*.35],[k[0]-d.nx*.018, .07, k[2]-d.nz*.018],[k[0]-d.nx*.006, .028, k[2]-d.nz*.006],k].map(a => new THREE.Vector3(...a)));
     const m = new THREE.Mesh(new THREE.TubeGeometry(c, 22, .0078, 8), pipeMat(col, opt)); m.castShadow = true; L.dev.add(m, brass(pt[0], h, pt[1])); return { c, w }; }
   let hubGap = [], hubUse = [];
   function drawHub(opt, term, gs, tk){ // 집 전체 분배기에서 문까지 나란히 나가는 관
-    const H = st.hub, d = st.dev.water; hubGap = []; hubUse = []; if (!H || !d || !term) return 0; const A = H.tr.flatMap((T, n) => T.map((t, e) => ({ ...t, n, e, a:t.inside ? (t.lane-4.5)*.01 : (M(t.pts[0][0])-M(d.x))*-d.nz+(M(t.pts[0][1])-M(d.z))*d.nx }))).sort((a, b) => a.a-b.a), on = opt.ln || st.loops[opt.solo]?.ln, r = radius('water', fat && !opt.thin)*(fat && !opt.thin ? 1 : opt.only ? 1.15 : 1), y = Y0+.001+r, mid = new Map();
+    const H = st.hub, d = st.dev.water; hubGap = []; hubUse = []; if (!H || !d || !term) return 0; const A = H.tr.flatMap((T, n) => T.map((t, e) => ({ ...t, n, e, a:t.inside ? (t.lane-4.5)*.01 : (M(t.pts[0][0])-M(d.x))*-d.nz+(M(t.pts[0][1])-M(d.z))*d.nx }))).sort((a, b) => a.a-b.a), on = opt.ln || st.loops[opt.solo]?.ln, r = radius('water', fat && !opt.thin)*(fat && !opt.thin ? 1 : opt.only ? 1.15 : 1), y = Y0+under('water')+r, mid = new Map();
     hubUse = A.map((t, i) => [-(i-(A.length-1)/2)*pitch(A.length), !t.e]);
     A.forEach((t, i) => { const pt = ports(d, i, A.length), col = opt.real ? PIPE : LOOPS[t.n % LOOPS.length]; mid.set(t.n, [...(mid.get(t.n) || []), pt]); if (on && on !== t.n+1) return; let p = t.pts.map(q => [M(q[0]), y, M(q[1])]), w = [], rise = 0;
       if (t.inside) { const q = laneRise(d, term, t.lane, pt, t.e, col, opt, gs); w = q.w; rise = q.c.getLength(); hubGap.push(Math.hypot(w.at(-1)[0]-p[0][0], w.at(-1)[2]-p[0][2])); }
@@ -309,7 +314,7 @@ export function createStage(canvas, onFrame){
   function drawPipes(opt){
     wipe(L.pipe); wipe(L.trk); wipe(L.dev); wipe(L.flow); const gs = [], tk = [], off = n => opt.ln ? st.loops[n].ln !== opt.ln : opt.solo != null && n !== opt.solo && !(st.loops[n].ln && st.loops[n].ln === st.loops[opt.solo]?.ln), term = terminalOf(grid, st.low, st.dev.water), lanes = new Map(term ? exits(term, st.dev.water).map(e => [key(e.i, e.j), e]) : []), total = { water:0, elec:0 }; st.loops.forEach(l => total[l.t]++);
     const seen = { water:0, elec:0 }, riser = [];
-    st.loops.forEach((l, n) => { const dev = st.dev[l.t]; if (!dev && !l.ln) return; const big = fat && !opt.thin, r = radius(l.t, big)*(big ? 1 : opt.solo != null ? (view === 'site' ? 1.3 : l.t === 'elec' ? 4 : 2.8) : opt.only ? (view === 'site' ? 1.2 : l.t === 'elec' ? 2.4 : 1.8) : 1), y = big ? TOP-.004 : Y0+.001+r, c = opt.real ? (l.t === 'water' ? PIPE : WIRE) : loopColor(l, n);
+    st.loops.forEach((l, n) => { const dev = st.dev[l.t]; if (!dev && !l.ln) return; const big = fat && !opt.thin, r = radius(l.t, big)*(big ? 1 : opt.solo != null ? (view === 'site' ? 1.3 : l.t === 'elec' ? 4 : 2.8) : opt.only ? (view === 'site' ? 1.2 : l.t === 'elec' ? 2.4 : 1.8) : 1), y = big ? TOP-.004 : Y0+under(l.t)+r, c = opt.real ? (l.t === 'water' ? PIPE : WIRE) : loopColor(l, n);
       if (l.ln) { const m = a => (a || []).map(q => [M(q[0]), y, M(q[1])]), own = path(l.nodes, y), A = m(l.pre), B = m(l.post); if (!opt.flow && !off(n)) for (const q of [A, B]) if (q.length > 1) tk.push(tube(q, r, c)); riser.push([l, n, c, opt.flow ? [...A, ...own, ...B].filter((v, i, a) => !i || Math.hypot(v[0]-a[i-1][0], v[2]-a[i-1][2]) > 1e-4) : own, y, r, null]); return; } // 집 전체 배관: 문을 지나는 맨 관까지 이어 그린다
       const E = l.t === 'water' ? [lanes.get(key(...l.nodes[0])), l.closed && lanes.get(key(...l.nodes.at(-1)))] : []; // 터미널에서 나오는 줄은 판 안쪽 칸에서 이어 온다
       let p = path([...(E[0] ? [E[0].in] : []), ...l.nodes, ...(E[1] ? [E[1].in] : [])], y); const seam = (e, c, i, k) => { const m = [(M(grid.cx(e.in[0]))+M(grid.cx(c[0])))/2, y, (M(grid.cy(e.in[1]))+M(grid.cy(c[1])))/2]; if (Math.hypot(p[k][0]-m[0], p[k][2]-m[2]) > 1e-4) p[i] = m; else p.splice(i, 1); }; if (E[0]) seam(E[0], l.nodes[0], 0, 1); if (E[1]) seam(E[1], l.nodes.at(-1), p.length-1, p.length-2); // 곧장 나가는 줄도 판 끝에서 바로 시작한다
@@ -352,7 +357,7 @@ export function createStage(canvas, onFrame){
     add(new THREE.ExtrudeGeometry(p, { depth:BW-.002, bevelEnabled:true, bevelSize:.001, bevelThickness:.001, bevelSegments:2 }).rotateY(-Math.PI/2), shellMat, BW/2-.001, 0, 0).receiveShadow = true;
     for (const y of G) for (const x of [-.081, -.027, .027, .081]) add(new THREE.BoxGeometry(.031, .0022, .0012), mat.cord, x, y+.0036, BD-.0104).castShadow = false;
     const lg = new THREE.Mesh(new THREE.PlaneGeometry(.07, .0322), bossMat); lg.position.set(-.06, top-.056, BD+.0014); g.add(lg);
-    for (const x of [-.074, -.007]) { add(new THREE.CylinderGeometry(.013, .013, .012, 6), mat.brass, x, BY-.006, .045); add(new THREE.CylinderGeometry(.0095, .0095, .022, 16), mat.brass, x, BY-.02, .045); } add(new THREE.CylinderGeometry(.006, .006, .014, 12), mat.cord, .067, BY-.007, .045);
+    for (const x of [-.074, -.007]) { add(new THREE.CylinderGeometry(.013, .013, .012, 6), mat.brass, x, BY-.006, .045); add(new THREE.CylinderGeometry(.0131, .0131, .022, 16), mat.brass, x, BY-.02, .045); } add(new THREE.CylinderGeometry(.006, .006, .014, 12), mat.cord, .067, BY-.007, .045);
     const rc = new THREE.Shape(), a = .036, b = .067, q = .0085; rc.moveTo(-a+q, -b); rc.lineTo(a-q, -b); rc.absarc(a-q, -b+q, q, -Math.PI/2, 0, false); rc.lineTo(a, b-q); rc.absarc(a-q, b-q, q, 0, Math.PI/2, false); rc.lineTo(-a+q, b); rc.absarc(-a+q, b-q, q, Math.PI/2, Math.PI, false); rc.lineTo(-a, -b+q); rc.absarc(-a+q, -b+q, q, Math.PI, Math.PI*1.5, false);
     const X = .19, Y = top-.067; add(new THREE.ExtrudeGeometry(rc, { depth:.016, bevelEnabled:true, bevelSize:.001, bevelThickness:.001, bevelSegments:2, curveSegments:8 }), mat.white, X, Y, .001); const fg = new THREE.ShapeGeometry(rc, 8), uv = fg.attributes.uv, ps = fg.attributes.position; for (let i = 0; i < uv.count; i++) uv.setXY(i, (ps.getX(i)+a)/(2*a), (ps.getY(i)+b)/(2*b)); const f = new THREE.Mesh(fg, ctlMat); f.position.set(X, Y, .0184); g.add(f);
     const wire = (...v) => add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(v.map(k => new THREE.Vector3(...k))), 30, .003, 8), mat.cord, 0, 0, 0); wire([X, Y-b, .008], [X-.008, Y-b-.04, .009], [X-.05, Y-b-.045, .012], [BW/2-.004, Y-b-.03, .014]);
@@ -372,7 +377,7 @@ export function createStage(canvas, onFrame){
     if (t === 'water') { const w = n*pitch(n)+.1, turnZ = (o, a = Math.PI/2) => { o.rotation.z = a; return o; }; // 크롬 몸통 두 개, 황동 밸브와 나비 손잡이, 크림색 받침(실제 시공 사진)
       for (const y of [.42, .62]) { turnZ(add(new THREE.CylinderGeometry(.0185, .0185, w, 28), mat.chrome, 0, y, .055)); for (const s of [-1, 1]) { turnZ(add(new THREE.CylinderGeometry(.0225, .0225, .014, 6), mat.chrome, s*w/2, y, .055)); turnZ(add(new THREE.CylinderGeometry(.0195, .0195, .012, 20), mat.chrome, s*(w/2-.014), y, .055)); } }
       turnZ(add(new THREE.CylinderGeometry(.0155, .0155, .05, 20), mat.brass, -w/2-.03, .42, .055)); turnZ(add(new THREE.CylinderGeometry(.019, .019, .02, 6), mat.brass, -w/2-.05, .42, .055)); // 보일러에서 오는 쪽
-      add(new THREE.CylinderGeometry(.007, .007, .03, 12), mat.brass, w/2-.02, .655, .055); add(new THREE.CylinderGeometry(.0095, .0095, .016, 6), mat.chrome, w/2-.02, .675, .055); // 공기 빼는 꼭지
+      add(new THREE.CylinderGeometry(.007, .007, .03, 12), mat.brass, w/2-.02, .655, .055); add(new THREE.CylinderGeometry(.0131, .0131, .016, 6), mat.chrome, w/2-.02, .675, .055); // 공기 빼는 꼭지
       for (const s of [-1, 1]) { const g2 = new THREE.Shape(); g2.moveTo(0, .3); g2.lineTo(.05, .3); g2.quadraticCurveTo(.078, .34, .078, .4); g2.lineTo(.078, .47); g2.quadraticCurveTo(.066, .52, .078, .57); g2.lineTo(.078, .66); g2.quadraticCurveTo(.078, .72, .05, .73); g2.lineTo(0, .73); g2.closePath(); const pl = add(new THREE.ExtrudeGeometry(g2, { depth:.003, bevelEnabled:false, curveSegments:8 }), mat.cream, s*(w/2-.027)+.0015, 0, 0); pl.rotation.y = -Math.PI/2; }
       const sb = add(new THREE.BoxGeometry(w+.04, .5, .004), mat.steel, 0, .52, .003); sb.receiveShadow = true;
       const V = use?.length ? use : Array.from({ length:n*2 }, (_, i) => [((i >> 1)-(n-1)/2)*pitch(n), i%2 === 1]); for (const [i, [px, up2]] of V.entries()) { const y = up2 ? .62 : .42; add(new THREE.CylinderGeometry(.0085, .0085, .05, 14), mat.brass, px, y-.035, .055); add(new THREE.CylinderGeometry(.0125, .0125, .011, 6), mat.brass, px, y-.026, .055); add(new THREE.CylinderGeometry(.0132, .0122, .014, 6), mat.brass, px, y-.056, .055);
@@ -395,7 +400,7 @@ export function createStage(canvas, onFrame){
   let front = 0, lines = [], leakT = new Map();
   const gapsOf = (l, p, c, w) => breaks(l).map(([a, b, h]) => { const s = k => arcAt(p, c, M(grid.cx(l.nodes[k][0])), M(grid.cy(l.nodes[k][1]))), e = h ? C/2 : w; return [Math.max(0, s(a)-e), Math.min(c.at(-1), s(b)+e)]; });
   function flowLine(q, opt){ // 비치는 관 안에 물을 넣어 두고, 앞머리가 온 데까지만 보여 준다
-    if (!L.flow.children.length) lines = []; const [l, n, , p] = q, [a, b] = q[7] || [], R = fat ? .034 : .0105, cover = (st.up.length || st.fin) && !opt.spread, y = fat || cover ? TOP+.012+(cover ? R*.5+(st.fin ? .006 : 0) : 0) : Y0+.001+R;
+    if (!L.flow.children.length) lines = []; const [l, n, , p] = q, [a, b] = q[7] || [], R = fat ? .034 : .0105, cover = (st.up.length || st.fin) && !opt.spread, y = fat || cover ? TOP+.012+(cover ? R*.5+(st.fin ? .006 : 0) : 0) : Y0+under(l.t)+R;
     const raw = [...(a?.w || []), ...p, ...(l.closed && b ? [...b.w].reverse() : [])].map(v => [v[0], y, v[2]]).filter((v, i, r) => !i || Math.hypot(v[0]-r[i-1][0], v[2]-r[i-1][2]) > .0005), full = [raw[0]];
     for (let i = 1; i < raw.length; i++) { const u = raw[i-1], v = raw[i], m = Math.max(1, Math.ceil(Math.hypot(v[0]-u[0], v[2]-u[2])/.05)); for (let k = 1; k <= m; k++) full.push([u[0]+(v[0]-u[0])*k/m, y, u[2]+(v[2]-u[2])*k/m]); }
     if (opt.dry?.includes(n)) { const e = new THREE.Mesh(tube(raw, R, '#fff', 8), mat.clear); e.renderOrder = 8; e.frustumCulled = false; L.flow.add(e); return; }
@@ -512,23 +517,23 @@ export function createStage(canvas, onFrame){
   function product(kind, w, h){ const g = new THREE.Group(), add = (ge, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(ge, m); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; g.add(o); return o; };
     const ph = g.userData.phase = new THREE.Vector2();
     const cells = (k, list) => { const o = new THREE.InstancedMesh(geo[k], mat[k], list.length); list.forEach(([x, z, y = 0], n) => { mx.makeTranslation(x, y, z); o.setMatrixAt(n, mx); }); o.castShadow = o.receiveShadow = true; g.add(o); return o; };
-    const plate = (k, a, b, y = 0) => { ph.set(a%2 ? .5 : 0, b%2 ? .5 : 0); const l = []; for (let j = 0; j < b; j++) for (let i = 0; i < a; i++) l.push([(i-(a-1)/2)*C, (j-(b-1)/2)*C, y]); cells(k, l); if (k === 'low') for (const [x, z, r, n] of [[0, -b/2, 0, a],[0, b/2, 0, a],[-a/2, 0, 1, b],[a/2, 0, 1, b]]) if (n%2 === 0) add(half(r ? x : z, r), mat.lock, x*C, .02, z*C); };
+    const plate = (k, a, b, y = 0) => { ph.set(a%2 ? .5 : 0, b%2 ? .5 : 0); const l = []; for (let j = 0; j < b; j++) for (let i = 0; i < a; i++) l.push([(i-(a-1)/2)*C, (j-(b-1)/2)*C, y]); cells(k, l); if (k === 'low') for (const [x, z, r, n] of [[0, -b/2, 0, a],[0, b/2, 0, a],[-a/2, 0, 1, b],[a/2, 0, 1, b]]) if (n%2 === 0) add(half(r ? x : z, r), mat.lock, x*C, H.water, z*C); };
     const half = (s, r) => { const w = .031, d = .0042, q = new THREE.Shape(), k = r ? (s > 0 ? 1 : -1) : s > 0 ? 1 : -1; q.moveTo(-w, 0); q.lineTo(w, 0); q.lineTo(w-.003, d); q.lineTo(-w+.003, d); q.closePath(); const e = extrude(q, 0, .0004); if (r) e.rotateY(k > 0 ? Math.PI/2 : -Math.PI/2); else if (k < 0) e.rotateY(Math.PI); return e; }; // 온장 가장자리의 이음 홈
     const coil = (R, r, turns, layers, m, ties, tieMat) => { const pts = [], N = turns*layers*40, H = turns*r*2; for (let t = 0; t <= N; t++) { const a = t/40*Math.PI*2, k = Math.floor(t/(turns*40)), f = (t%(turns*40))/(turns*40), rr = R-k*r*1.85+Math.sin(a*.37+k)*r*.45+Math.sin(a*2.01)*r*.3, y = r+(k%2 ? 1-f : f)*(H-r)+Math.sin(a*.71)*r*.35; pts.push(new THREE.Vector3(Math.cos(a)*rr, Math.max(r, y), Math.sin(a)*rr)); }
       add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), N*1.2 | 0, r, 8), m); const T0 = layers*r*1.85+r*2.2; for (let k = 0; k < ties; k++) { const a = k/ties*Math.PI*2+.5, s = new THREE.Shape(); s.moveTo(-T0/2, 0); s.lineTo(T0/2, 0); s.lineTo(T0/2, H+r*2.4); s.lineTo(-T0/2, H+r*2.4); s.closePath(); const i = new THREE.Path(), z = r*.35; i.moveTo(-T0/2+z, z); i.lineTo(T0/2-z, z); i.lineTo(T0/2-z, H+r*2.4-z); i.lineTo(-T0/2+z, H+r*2.4-z); i.closePath(); s.holes.push(i); const o = add(new THREE.ExtrudeGeometry(s, { depth:r*2.6, bevelEnabled:false }), tieMat, Math.cos(a)*(R-T0/2+r*1.5), 0, Math.sin(a)*(R-T0/2+r*1.5)); o.rotation.y = -a; } };
-    if (kind === 'low') plate('low', w || 4, h || 2); if (kind === 'up') plate('up', w || 2, h || 2, -.0168);
-    if (kind === 'term') add(geo.tlow, mat.tlow); if (kind === 'termup') add(geo.tup, mat.term, 0, -TLOW);
+    if (kind === 'low') plate('low', w || 4, h || 2); if (kind === 'up') plate('up', w || 2, h || 2, UPH-H.water);
+    if (kind === 'term') add(geo.tlow, mat.tlow); if (kind === 'termup') add(geo.tup, mat.term, 0, -TLOW*H.water/.0201);
     if (kind === 'termset') { add(geo.tlow, mat.tlow); const u = add(geo.tup, mat.term, C, .07); u.castShadow = true; const l = []; for (let j = -2; j <= 1; j++) for (let i = -2; i <= 2; i++) if (i === 2 || j < -1 || j > 0) l.push([(i+.5)*C, (j+.5)*C]); cells('low', l);
-      for (let n = 0; n < 10; n++) { const w = lanePath(n, -.06).map(([s, l]) => [s-2*C, .0088, l]), z = w[w.length-1]; w.push(n === 4 || n === 5 ? [3*C, .0088, z[2]] : [z[0], .0088, Math.sign(z[2])*2*C]); add(tube(w, .0078, '#f4f4f1', 14), mat.tube); } }
-    if (kind === 'set') { plate('low', 4, 4); const e = .42, bend = []; for (let t = 0; t <= 16; t++) { const a = -Math.PI/2+t/16*Math.PI; bend.push([-C-Math.cos(a)*C/2, .0095, Math.sin(a)*C/2]); } add(tube([[e, .0095, -.5*C], ...bend, [e, .0095, .5*C]], .0078, '#f4f4f1', 14), mat.tube); add(tube([[-e, .0095, 1.5*C],[e, .0095, 1.5*C]], .0078, '#f4f4f1', 14), mat.tube); const l = []; for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) l.push([(i+.5)*C, (j-.5)*C]); cells('up', l); }
+      for (let n = 0; n < 10; n++) { const w = lanePath(n, -.06).map(([s, l]) => [s-2*C, .0130, l]), z = w[w.length-1]; w.push(n === 4 || n === 5 ? [3*C, .0130, z[2]] : [z[0], .0130, Math.sign(z[2])*2*C]); add(tube(w, .0078, '#f4f4f1', 14), mat.tube); } }
+    if (kind === 'set') { plate('low', 4, 4); const e = .42, bend = []; for (let t = 0; t <= 16; t++) { const a = -Math.PI/2+t/16*Math.PI; bend.push([-C-Math.cos(a)*C/2, .0131, Math.sin(a)*C/2]); } add(tube([[e, .0131, -.5*C], ...bend, [e, .0131, .5*C]], .0078, '#f4f4f1', 14), mat.tube); add(tube([[-e, .0131, 1.5*C],[e, .0131, 1.5*C]], .0078, '#f4f4f1', 14), mat.tube); const l = []; for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) l.push([(i+.5)*C, (j-.5)*C]); cells('up', l); }
     if (kind === 'water') coil(.27, .008, 7, 4, mat.tube, 3, mat.tag); if (kind === 'elec') { coil(.13, .0036, 11, 7, mat.wire, 3, mat.white); add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[.1, .012, .08],[.16, .006, .11],[.2, .005, .06],[.23, .005, .1]].map(q => new THREE.Vector3(...q))), 30, .0045, 10), mat.cord); }
     if (kind === 'ins') { const R = .075, o = add(new THREE.CylinderGeometry(R, R, .9, 40, 1), [mat.ins, mat.rollEnd, mat.rollEnd], 0, R, -.2); o.rotation.z = Math.PI/2; const f = add(new THREE.BoxGeometry(.9, .002, .6), [mat.foamed, mat.foamed, mat.ins, mat.foamed, mat.foamed, mat.foamed], 0, .001, .1); f.receiveShadow = true; }
     if (kind === 'bond') { add(new THREE.CylinderGeometry(.033, .033, .24, 24), new THREE.MeshStandardMaterial({ color:'#f4a3b8', roughness:.5 }), 0, .12, 0); add(new THREE.CylinderGeometry(.012, .026, .03, 16), mat.white, 0, .255, 0); const n = add(new THREE.CylinderGeometry(.004, .004, .16, 8), mat.white, .07, .275, 0); n.rotation.z = -1.25; for (let i = 0; i < 7; i++) add(new THREE.IcosahedronGeometry(.014+rnd(i, 1)*.012, 1), mat.foam, .1+i*.022, .012, .06+rnd(i, 3)*.015); }
     if (kind === 'devboiler' || kind === 'devboilface') { const o = device('boiler'); if (kind === 'devboilface') o.rotation.x = -.9; g.add(o); } if (kind === 'devwater') g.add(device('water', 5)); if (kind === 'develec') g.add(device('elec')); if (kind === 'devface') { const o = device('elec'); o.children.filter(c => c.position.y < 1.2 || c.position.y > 1.4).forEach(c => o.remove(c)); o.rotation.x = -.9; g.add(o); } g.traverse(o => { if (o.isSprite) o.visible = false; });
     return g; }
-  function shoot(g, w, h){ const keep = phase.value.clone(); if (g.userData.phase) phase.value.copy(g.userData.phase); const s = new THREE.Scene(); s.environment = scene.environment; s.environmentIntensity = .5; const l = new THREE.DirectionalLight('#fff', 2.1); l.position.set(-1.1, 1.9, .5); s.add(l, g); const b = new THREE.Box3().setFromObject(g), c = b.getCenter(new THREE.Vector3()), r = b.getSize(new THREE.Vector3()).length()/2, q = new THREE.PerspectiveCamera(28, w/h, .01, 20); q.position.copy(c).add(new THREE.Vector3(.35, .95, 1).normalize().multiplyScalar(r/Math.sin(.245)*1.02)); q.lookAt(c);
-    const o = renderer.getSize(new THREE.Vector2()), pr = renderer.getPixelRatio(); renderer.setPixelRatio(1); renderer.setSize(w, h, false); renderer.setClearColor(0, 0); renderer.render(s, q); const u = canvas.toDataURL('image/png'); phase.value.copy(keep); renderer.setPixelRatio(pr); renderer.setSize(o.x, o.y, false); wake(3); return u; }
-  function inspect(kind, dims){ if (!kind) { insp.visible = false; world.visible = true; if (saved) { cam.position.copy(saved.p); ctl.target.copy(saved.t); view = saved.v; ctl.enabled = view === 'orbit'; cam.fov = saved.f; cam.updateProjectionMatrix(); if (view === 'site') applySite(); saved = null; } phase.value.set(M(grid.ox)/C, M(grid.oy)/C); sunRoom(); return wake(4); }
+  function shoot(g, w, h){ const wn = walls.n.value; walls.n.value = 0; const keep = phase.value.clone(); if (g.userData.phase) phase.value.copy(g.userData.phase); const s = new THREE.Scene(); s.environment = scene.environment; s.environmentIntensity = .5; const l = new THREE.DirectionalLight('#fff', 2.1); l.position.set(-1.1, 1.9, .5); s.add(l, g); const b = new THREE.Box3().setFromObject(g), c = b.getCenter(new THREE.Vector3()), r = b.getSize(new THREE.Vector3()).length()/2, q = new THREE.PerspectiveCamera(28, w/h, .01, 20); q.position.copy(c).add(new THREE.Vector3(.35, .95, 1).normalize().multiplyScalar(r/Math.sin(.245)*1.02)); q.lookAt(c);
+    const o = renderer.getSize(new THREE.Vector2()), pr = renderer.getPixelRatio(); renderer.setPixelRatio(1); renderer.setSize(w, h, false); renderer.setClearColor(0, 0); renderer.render(s, q); const u = canvas.toDataURL('image/png'); walls.n.value = wn; phase.value.copy(keep); renderer.setPixelRatio(pr); renderer.setSize(o.x, o.y, false); wake(3); return u; }
+  function inspect(kind, dims){ walls.n.value = 0; if (!kind) { if (room) setWalls(room.poly); insp.visible = false; world.visible = true; if (saved) { cam.position.copy(saved.p); ctl.target.copy(saved.t); view = saved.v; ctl.enabled = view === 'orbit'; cam.fov = saved.f; cam.updateProjectionMatrix(); if (view === 'site') applySite(); saved = null; } phase.value.set(M(grid.ox)/C, M(grid.oy)/C); sunRoom(); return wake(4); }
     if (!saved) saved = { p:cam.position.clone(), t:ctl.target.clone(), v:view, f:cam.fov }; tw = null; wipe(insp); const g = product(kind); phase.value.copy(g.userData.phase); insp.add(g); const b = new THREE.Box3().setFromObject(g), s = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3()), r = s.length()/2; const f = new THREE.Mesh(new THREE.CircleGeometry(r*14, 48).rotateX(-Math.PI/2), new THREE.MeshStandardMaterial({ color:'#c9c5bd', roughness:.9 })); f.position.y = b.min.y-.001; f.receiveShadow = true; insp.add(f);
     if (dims && kind === 'devboiler') [[dims[0], 0, BY+BH+.035, BD], [dims[1], -BW/2-.055, BY+BH-.02, .03], [dims[2], -BW/2-.055, BY+BH/2, BD]].forEach(([t, x, y, z]) => { const l = label(t, { bg:'#17181a', h:.03 }); l.position.set(x, y, z); insp.add(l); });
     else if (dims) { const h = r*.13; [[dims[0], c.x, b.min.y+.002, b.max.z+h],[dims[1], b.max.x+h*1.7, b.min.y+.002, c.z],[dims[2], b.min.x-h*1.7, b.max.y, b.min.z]].forEach(([t, x, y, z]) => { if (!t) return; const l = label(t, { bg:'#17181a', h }); l.position.set(x, y, z); insp.add(l); }); }

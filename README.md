@@ -4,6 +4,8 @@
 
 바로 열기: https://hmk0617h-blip.github.io/sro-sim/
 
-넣은 도면과 깔던 방은 쓰는 기기 안에만 저장됩니다.
+방 사진에 깔아 보기: https://hmk0617h-blip.github.io/sro-sim/room/
 
-쓴 것: three.js(MIT), acad-ts(MIT), Pretendard(OFL)
+넣은 도면과 방 사진, 깔던 방은 쓰는 기기 안에만 저장됩니다.
+
+쓴 것: three.js(MIT), acad-ts(MIT), Pretendard(OFL), onnxruntime-web(MIT), Depth Anything V2 Small(Apache-2.0), SlimSAM(Apache-2.0)
